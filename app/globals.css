@@ -52,6 +52,25 @@ body {
 .kanban-card.dragging {
   opacity: 0.4;
 }
+
+@media print {
+  body:has(.brokerage-report) {
+    background: white;
+  }
+
+  body:has(.brokerage-report) .brokerage-print-hide {
+    display: none !important;
+  }
+
+  main:has(.brokerage-report), section:has(.brokerage-report), .brokerage-report {
+    border: 0 !important;
+    padding: 0 !important;
+  }
+
+  .brokerage-report-section {
+    break-inside: avoid;
+  }
+}
 .kanban-col.drop-target {
   background-color: #eef6ff;
 }

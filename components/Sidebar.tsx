@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
   Building2,
+  FileBarChart,
   Inbox,
   Users,
   Mail,
@@ -40,6 +41,7 @@ const SETTINGS = [
 
 const SUPER = [
   { href: "/admin/tenants", label: "テナント一覧", icon: ShieldCheck },
+  { href: "/brokerage", label: "会社別・媒介管理", icon: FileBarChart },
   { href: "/admin/billing", label: "課金管理", icon: CreditCard },
   { href: "/admin/analytics", label: "統計", icon: LayoutDashboard },
 ];

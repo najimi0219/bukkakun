@@ -1,0 +1,252 @@
+export const media = {
+  reins: { name: "レインズ", domains: ["reins.jp", "reins.or.jp"] },
+  suumo: { name: "SUUMO", domains: ["suumo.jp", "suumo-knowledge.com"] },
+  athome: { name: "アットホーム", domains: ["athome.jp", "athome.co.jp"] },
+  homes: { name: "LIFULL HOME'S", domains: ["homes.co.jp", "lifull.com", "lifull.my.site.com"] },
+  yahoo: { name: "Yahoo!不動産", domains: ["realestate.yahoo.co.jp"] },
+  rakumachi: { name: "楽待", domains: ["rakumachi.jp"] },
+  kenbiya: { name: "健美家", domains: ["kenbiya.com"] },
+} as const;
+
+export const listingStatuses = { unknown: "未確認", listed: "掲載中", ended: "掲載終了", unlisted: "未掲載" } as const;
+export const metricNames = { impressions: "一覧表示", views: "詳細閲覧", inquiries: "反響", favorites: "お気に入り", viewings: "内見依頼", offers: "買付" } as const;
+export type Medium = keyof typeof media;
+export type Metric = keyof typeof metricNames;
+export type Source = Medium | "bukkenlink";
+export type Counts = Partial<Record<Metric, number>>;
+export type ListingStatus = keyof typeof listingStatuses;
+export interface Listing {
+  medium: Medium;
+  status: ListingStatus;
+  reference: string;
+  listing_url: string | null;
+  metrics_url: string | null;
+  checked_on: string;
+}
+export interface Company { id: string; name: string }
+export interface BrokerageProperty {
+  id: string;
+  title: string;
+  address: string;
+  price: number;
+  reins_id: string | null;
+  availability_status: string | null;
+  listings: Listing[];
+  last_report_on: string | null;
+  next_report_on: string | null;
+  reported_through: string | null;
+}
+export interface DailyReading {
+  day: string;
+  counts: Counts;
+  sources: string[];
+  received: string;
+}
+export interface ReportSeries {
+  medium: Source;
+  days: { day: string; counts: Counts }[];
+  summaries: { metric: Metric; total: number; measured: number; previous: number | null }[];
+  sources: string[];
+  observedAt: string | null;
+  channelStatus: ListingStatus | null;
+  checkedOn: string | null;
+  refresh: "取得済み" | "接続なし" | "取得失敗" | null;
+  analysis: string[];
+}
+export interface BrokerageReport {
+  id: string;
+  period_start: string;
+  period_end: string;
+  delivered_on: string | null;
+  snapshot: {
+    company: string;
+    property: string;
+    address: string;
+    nextReportOn: string | null;
+    createdAt: string;
+    series: ReportSeries[];
+  };
+}
+export type ManagementData = { company: Company; properties: BrokerageProperty[]; shareExpires?: string | null };
+
+export class BrokerageError extends Error {
+  constructor(message: string, readonly status = 400) { super(message); }
+}
+
+export function isMedium(value: unknown): value is Medium {
+  return typeof value === "string" && Object.hasOwnProperty.call(media, value);
+}
+
+export function japanDay(now = new Date()): string {
+  const japanTime = new Date(now.getTime() + 9 * 60 * 60 * 1000);
+  return japanTime.toISOString().slice(0, 10);
+}
+
+export function shiftDay(day: string, offset: number) {
+  const date = new Date(day + "T00:00:00Z");
+  date.setUTCDate(date.getUTCDate() + offset);
+  return date.toISOString().slice(0, 10);
+}
+
+export function validDay(value: unknown): value is string {
+  if (typeof value !== "string" || !/^20\d{2}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value + "T00:00:00Z");
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+export function nextReportStart(lastReport: string | null, reportedThrough: string | null) {
+  return reportedThrough && lastReport && reportedThrough < lastReport ? reportedThrough : lastReport;
+}
+
+export function reportPeriod(lastReport: string | null, reportedThrough: string | null, initial: unknown, today: string) {
+  if (reportedThrough && reportedThrough >= today) throw new BrokerageError("集計できる新しい日付がありません");
+  const start = nextReportStart(lastReport, reportedThrough) ?? initial;
+  if (!validDay(start)) throw new BrokerageError("初回の集計開始日を入力してください");
+  if (start > today) throw new BrokerageError("集計できる新しい日付がありません");
+  const length = Math.round((Date.parse(today) - Date.parse(start)) / 86_400_000) + 1;
+  if (length > 366) throw new BrokerageError("集計期間は366日以内にしてください");
+  return { start, end: today, length, previousStart: shiftDay(start, -length) };
+}
+
+export function mediumUrl(medium: Medium, input: unknown) {
+  if (input === "" || input == null) return null;
+  try {
+    if (typeof input !== "string" || input.length > 1800) throw new Error();
+    const url = new URL(input.trim());
+    const official = media[medium].domains.some(domain => url.hostname === domain || url.hostname.endsWith("." + domain));
+    const fragments = [url.search, url.hash].join("&");
+    if (!official || url.protocol !== "https:" || url.username || url.password || url.port ||
+        /(?:[?&#]|^)(?:access[_-]?token|session(?:id)?|sid|password|token|auth(?:entication)?|key|code|signature)=/i.test(decodeURIComponent(fragments))) {
+      throw new Error();
+    }
+    return url.href;
+  } catch {
+    throw new BrokerageError(`${media[medium].name}のHTTPSリンクを確認してください。認証情報付きのURLは登録できません`);
+  }
+}
+
+export function normalizeListing(value: Record<string, unknown>, today: string): Listing {
+  const { medium, status, reference, checked_on } = value;
+  if (!isMedium(medium) || typeof status !== "string" || !Object.hasOwnProperty.call(listingStatuses, status)) throw new BrokerageError("媒体と掲載状況を確認してください");
+  if (typeof reference !== "string" || !/^[\w.\-/:]{0,120}$/.test(reference.trim())) throw new BrokerageError("媒体の物件IDを確認してください");
+  if (!validDay(checked_on) || checked_on > today) throw new BrokerageError("掲載確認日を確認してください");
+  return { medium, status: status as ListingStatus, reference: reference.trim(), checked_on,
+    listing_url: mediumUrl(medium, value.listing_url), metrics_url: mediumUrl(medium, value.metrics_url) };
+}
+
+export function normalizeCounts(input: unknown) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new BrokerageError("指標の形式を確認してください");
+  const counts: Counts = {};
+  for (const [key, value] of Object.entries(input)) {
+    if (!Object.hasOwnProperty.call(metricNames, key)) throw new BrokerageError("対応する指標名を指定してください");
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 1_000_000_000) {
+      throw new BrokerageError("指標には0以上の整数を指定してください");
+    }
+    counts[key as Metric] = value;
+  }
+  if (!Object.keys(counts).length) throw new BrokerageError("指標を1つ以上指定してください");
+  return counts;
+}
+
+function readCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let quoted = false;
+  let closed = false;
+  const endField = () => { row.push(field.trim()); field = ""; closed = false; };
+  const pushRow = () => { endField(); if (row.some(Boolean)) rows.push(row); row = []; };
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (quoted) {
+      if (char !== '"') field += char;
+      else if (text[i + 1] === '"') { field += '"'; i++; }
+      else { quoted = false; closed = true; }
+    } else if (char === ",") endField();
+    else if (char === "\n" || char === "\r") {
+      if (char === "\r" && text[i + 1] === "\n") i++;
+      pushRow();
+    } else if (char === '"' && !field && !closed) quoted = true;
+    else if (char === '"' || closed) throw new BrokerageError("CSVの引用符を確認してください");
+    else field += char;
+  }
+  if (quoted) throw new BrokerageError("CSVの引用符が閉じられていません");
+  pushRow();
+  return rows;
+}
+
+export const csvHeader = "日付,物件ID,一覧表示,詳細閲覧,反響,お気に入り,内見依頼,買付";
+const metrics = Object.keys(metricNames) as Metric[];
+
+export function importDailyCsv(input: unknown, reference: string, today: string) {
+  if (!reference) throw new BrokerageError("先にこの媒体の物件IDを登録してください");
+  if (typeof input !== "string" || input.length > 150_000) throw new BrokerageError("CSVは150,000文字以内で指定してください");
+  const [header, ...rows] = readCsv(input.replace(/^\uFEFF/, ""));
+  const dateIndex = header?.indexOf("日付") ?? -1;
+  const refIndex = header?.indexOf("物件ID") ?? -1;
+  const columns = metrics.map(metric => [metric, header?.indexOf(metricNames[metric]) ?? -1] as const);
+  if (!header || new Set(header).size !== header.length || dateIndex < 0 || refIndex < 0 ||
+      columns.every(([, index]) => index < 0) || !rows.length || rows.length > 1500) {
+    throw new BrokerageError("日付・物件ID・指標を含む日別CSVを1〜1500行で指定してください");
+  }
+  const days = new Set<string>();
+  return rows.map((row, index) => {
+    const day = row[dateIndex];
+    if (row.length !== header.length || row[refIndex] !== reference || !validDay(day) || day > today || days.has(day)) {
+      throw new BrokerageError(`CSVの${index + 2}行目の日付・重複・媒体物件IDを確認してください`);
+    }
+    days.add(day);
+    const values: Record<string, number> = {};
+    for (const [metric, column] of columns) {
+      if (column < 0 || row[column] === "") continue;
+      if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(row[column])) throw new BrokerageError(`CSVの${index + 2}行目の指標を確認してください`);
+      values[metric] = Number(row[column].replaceAll(",", ""));
+    }
+    return { day, counts: Object.keys(values).length ? normalizeCounts(values) : {} };
+  }).filter(row => Object.keys(row.counts).length);
+}
+
+export function summarize(
+  source: Source, readings: DailyReading[], period: ReturnType<typeof reportPeriod>,
+  listing: Listing | null = null, refresh: ReportSeries["refresh"] = null
+): ReportSeries {
+  const byDay = new Map(readings.map(row => [row.day, row]));
+  const days = Array.from({ length: period.length }, (_, index) => {
+    const day = shiftDay(period.start, index);
+    return { day, counts: byDay.get(day)?.counts || {} };
+  });
+  const summaries: ReportSeries["summaries"] = [];
+  const analysis: string[] = [];
+  for (const metric of metrics) {
+    const measured = days.filter(row => row.counts[metric] !== undefined);
+    if (!measured.length) continue;
+    const total = measured.reduce((sum, row) => sum + (row.counts[metric] ?? 0), 0);
+    const prior = days.map((_, index) => byDay.get(shiftDay(period.previousStart, index))?.counts[metric]);
+    const previous = measured.length === period.length && prior.every(value => value !== undefined)
+      ? prior.reduce<number>((sum, value) => sum + (value ?? 0), 0) : null;
+    summaries.push({ metric, total, measured: measured.length, previous });
+    if ((metric === "views" || metric === "inquiries") && previous !== null) {
+      const difference = total - previous;
+      const direction = difference === 0 ? "横ばいでした" : `${Math.abs(difference).toLocaleString("ja-JP")}${difference > 0 ? "増加" : "減少"}しました`;
+      analysis.push(`${metricNames[metric]}は直前の同日数と比べて${direction}。`);
+    }
+  }
+  const paired = summaries.find(row => row.metric === "views")?.measured === period.length &&
+    summaries.find(row => row.metric === "inquiries")?.measured === period.length;
+  if (paired) {
+    const views = summaries.find(row => row.metric === "views")?.total ?? 0;
+    const inquiries = summaries.find(row => row.metric === "inquiries")?.total ?? 0;
+    if (views > 0) analysis.push(`詳細閲覧100回あたりの反響は${(100 * inquiries / views).toFixed(1)}件でした。`);
+  }
+  if (!summaries.length) analysis.push("この期間のデータが未取得です。");
+  else if (summaries.some(row => row.measured < period.length)) analysis.push("未取得日があります。合計は確認できた日の値です。");
+  if (summaries.length && (source === "suumo" || source === "homes" || source === "athome")) {
+    const absent = (["views", "inquiries"] as const).filter(metric => !summaries.some(row => row.metric === metric));
+    if (absent.length) analysis.push(`${absent.map(metric => metricNames[metric]).join("・")}は未取得です。`);
+  }
+  if (refresh === "取得失敗") analysis.push("更新に失敗したため、保存済みデータを集計しました。");
+  const used = readings.filter(row => row.day >= period.start && row.day <= period.end);
+  const sources = Array.from(new Set(used.flatMap(row => row.sources)));
+  const observedAt = used.reduce<string | null>((latest, row) => latest === null || Date.parse(row.received) > Date.parse(latest) ? row.received : latest, null);
+  return { medium: source, days, summaries, sources, observedAt, channelStatus: listing?.status ?? null, checkedOn: listing?.checked_on ?? null, refresh, analysis };
+}

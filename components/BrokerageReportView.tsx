@@ -1,0 +1,100 @@
+"use client";
+
+import { useState } from "react";
+import { Printer } from "lucide-react";
+import { japanDay, listingStatuses, media, metricNames, type BrokerageReport, type Metric, type ReportSeries } from "@/lib/brokerage";
+
+function MetricGraph({ series }: { series: ReportSeries }) {
+  const initial = series.summaries.find(row => row.metric === "views")?.metric || series.summaries[0]?.metric;
+  const [metric, setMetric] = useState<Metric | undefined>(initial);
+  if (!metric) return null;
+  const max = Math.max(1, ...series.days.map(row => row.counts[metric] ?? 0));
+  return (
+    <details className="brokerage-print-hide mt-4 rounded-lg border border-slate-200 p-3">
+      <summary className="cursor-pointer text-sm font-semibold text-slate-700">日別グラフと明細</summary>
+      <div className="mt-3">
+        <label className="label">グラフの指標
+          <select className="input mt-1 max-w-52" value={metric} onChange={event => setMetric(event.target.value as Metric)}>
+            {series.summaries.map(row => <option key={row.metric} value={row.metric}>{metricNames[row.metric]}</option>)}
+          </select>
+        </label>
+        <div className="mt-4 overflow-x-auto rounded-lg bg-slate-50 px-3 py-3">
+          <div className="flex h-28 min-w-max items-end gap-1 border-b border-slate-300" aria-hidden="true">
+            {series.days.map(row => {
+              const value = row.counts[metric];
+              return <div key={row.day} className="w-5 grow bg-slate-50" title={`${row.day} ${value ?? "未取得"}`}>
+                <div className={value === undefined ? "bg-slate-300" : "rounded-t-sm bg-teal-600"} style={{ height: value === undefined ? 3 : Math.max(1, (value / max) * 110) }} />
+              </div>;
+            })}
+          </div>
+          <div className="mt-2 flex justify-between gap-3 text-xs text-slate-500"><span>{series.days[0]?.day}</span><span>{series.days.at(-1)?.day}</span></div>
+        </div>
+        <div className="mt-3 max-h-56 overflow-auto">
+          <table className="w-full text-sm">
+            <thead><tr className="border-b text-left text-slate-600"><th className="p-2">日付</th><th className="p-2">{metricNames[metric]}</th></tr></thead>
+            <tbody>{series.days.map(row => <tr key={row.day} className="border-b border-slate-100">
+              <th scope="row" className="p-2 text-left font-normal">{row.day}</th><td className="p-2">{row.counts[metric]?.toLocaleString("ja-JP") ?? "未取得"}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+      </div>
+    </details>
+  );
+}
+
+function SeriesCard({ series, length }: { series: ReportSeries; length: number }) {
+  return <section className="brokerage-report-section rounded-xl border border-slate-200 p-4">
+    <div className="flex flex-wrap items-baseline justify-between gap-2">
+      <h3 className="font-bold text-slate-950">{series.medium === "bukkenlink" ? "BukkenLinkで受けた反響" : media[series.medium].name}</h3>
+      {series.channelStatus && <p className="text-xs text-slate-600">
+        {listingStatuses[series.channelStatus]} · 確認 {series.checkedOn}
+        {series.refresh && <span className="brokerage-print-hide"> · 自動取得 {series.refresh}</span>}
+      </p>}
+    </div>
+    {series.summaries.length > 0 && <div className="mt-3 overflow-x-auto">
+      <table className="w-full text-left text-sm">
+        <thead><tr className="border-b border-slate-200 bg-slate-50 text-xs text-slate-700">
+          <th className="p-2">指標</th><th className="p-2 text-right">期間合計</th><th className="p-2 text-right">取得日数</th><th className="p-2 text-right">直前同日数</th>
+        </tr></thead>
+        <tbody>{series.summaries.map(row => <tr key={row.metric} className="border-b border-slate-100">
+          <th scope="row" className="p-2 font-medium">{metricNames[row.metric]}</th>
+          <td className="p-2 text-right font-semibold tabular-nums">{row.total.toLocaleString("ja-JP")}</td>
+          <td className="p-2 text-right tabular-nums">{row.measured}/{length}日</td>
+          <td className="p-2 text-right tabular-nums">{row.previous?.toLocaleString("ja-JP") ?? "比較なし"}</td>
+        </tr>)}</tbody>
+      </table>
+    </div>}
+    {series.analysis.length > 0 && <ul className="mt-3 list-inside list-disc space-y-1 text-sm text-slate-700">
+      {series.analysis.map(line => <li key={line}>{line}</li>)}
+    </ul>}
+    {series.sources.length > 0 && <p className="mt-3 break-words text-xs text-slate-500">出典　{series.sources.join("、")}
+      {series.observedAt && ` · 最終取得 ${new Date(series.observedAt).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", dateStyle: "medium", timeStyle: "short" })}`}</p>}
+    <MetricGraph series={series} />
+  </section>;
+}
+
+export function BrokerageReportView({ report, onClose }: { report: BrokerageReport; onClose: () => void }) {
+  const { snapshot } = report;
+  const length = snapshot.series[0]?.days.length ?? 0;
+  return <article className="brokerage-report rounded-2xl border border-slate-200 bg-white p-4 sm:p-7" aria-label="媒介報告書">
+    <div className="brokerage-print-hide mb-5 flex flex-wrap justify-between gap-2">
+      <button className="btn-secondary" onClick={onClose}>報告書を閉じる</button>
+      <button className="btn-secondary" onClick={() => window.print()}><Printer className="h-4 w-4" />印刷・PDF保存</button>
+    </div>
+    <header className="mb-5 border-b-2 border-teal-700 pb-4">
+      <p className="text-sm font-semibold text-teal-800">{snapshot.company}</p>
+      <h2 className="mt-1 text-2xl font-bold text-slate-950">媒介報告書</h2>
+      <p className="mt-3 text-base font-semibold">{snapshot.property}</p>
+      <p className="text-sm text-slate-600">{snapshot.address}</p>
+      <dl className="mt-4 grid grid-cols-1 gap-3 text-sm sm:grid-cols-3">
+        <div><dt className="text-slate-500">集計期間（日本時間）</dt><dd>{report.period_start} 〜 {report.period_end}</dd></div>
+        <div className={report.delivered_on ? undefined : "brokerage-print-hide"}>
+          <dt className="text-slate-500">報告実施日</dt><dd>{report.delivered_on ?? "未報告・下書き"}</dd>
+        </div>
+        <div><dt className="text-slate-500">次回報告日</dt><dd>{snapshot.nextReportOn ?? "未定"}</dd></div>
+      </dl>
+    </header>
+    <p className="mb-4 text-sm leading-relaxed text-slate-600">作成日は {japanDay(new Date(snapshot.createdAt))} です。集計最終日の数値は作成後に増える場合があります。媒体ごとに集計方法が異なるため、反響は合算していません。</p>
+    <div className="space-y-3">{snapshot.series.map(series => <SeriesCard key={series.medium} series={series} length={length} />)}</div>
+  </article>;
+}

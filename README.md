@@ -1,5 +1,7 @@
 # BukkenLink — 物件問い合わせ管理 SaaS
 
+会社別の物件確認・掲載媒体・反響指標・媒介報告は [媒介管理の利用手順](docs/brokerage.md) を参照してください。
+
 仕様書 `仕様書.pdf` に基づいた **Next.js 14 + TypeScript + Supabase (ローカル)** プロトタイプ実装です。
 
 開発モードでは **認証はバイパス** されており、あなた(`info@najimi-llc.com`) として常時ログイン状態です。仕様策定が固まったら Supabase Auth を有効化します。
