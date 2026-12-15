@@ -14,7 +14,7 @@ export const media = {
 export const listingStatuses = {
   unknown: "未確認",
   listed: "掲載中",
-  configured: "掲載設定済み",
+  configured: "反映待ち",
   draft: "入稿下書き",
   ended: "掲載終了",
   unlisted: "未掲載",

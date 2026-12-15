@@ -1,7 +1,17 @@
 "use client";
 import { useState } from "react";
 import { ChevronRight, Pencil } from "lucide-react";
-import { type BrokerageProperty, type Medium, currentStage, stages, media, yen, japanDay, shiftDay } from "@/lib/brokerage";
+import {
+  type BrokerageProperty,
+  type Medium,
+  currentStage,
+  stages,
+  media,
+  listingStatuses,
+  yen,
+  japanDay,
+  shiftDay,
+} from "@/lib/brokerage";
 import { brokerageRequest } from "./brokerageClient";
 import { Flyer } from "./BrokerageFiles";
 
@@ -17,6 +27,14 @@ const marks: Record<Medium, [string, string]> = {
   website: ["HP", "bg-teal-700"],
   yahoo: ["Y!", "bg-red-700"],
 };
+
+const cardListingStyles = {
+  listed: "border-emerald-200 bg-emerald-50 text-emerald-900",
+  configured: "border-sky-200 bg-sky-50 text-sky-900",
+  draft: "border-slate-200 bg-slate-50 text-slate-700",
+};
+const cardListingOrder = ["listed", "configured", "draft"] as const;
+
 export function Mark({ medium }: { medium: Medium }) {
   return (
     <span
@@ -50,7 +68,9 @@ export function PropertyCard({
     pending = item.tasks?.filter((t) => !t.done) || [];
   const end = item.mandate_end,
     scope = { tenantId, propertyId: item.id };
-  const published = item.listings.filter((row) => row.status === "listed");
+  const cardListings = cardListingOrder.flatMap((status) =>
+    item.listings.filter((listing) => listing.status === status).map((listing) => ({ listing, status })),
+  );
   async function save(field: string, value: string | number) {
     setBusy(true);
     setError("");
@@ -162,35 +182,38 @@ export function PropertyCard({
           {error}
         </p>
       )}
-      <div className="my-3 flex flex-wrap items-center gap-2">
-        {published.length ? (
-          published.map((row) => {
+      <ul aria-label="媒体の掲載状況" className="my-3 flex flex-wrap items-center gap-2">
+        {cardListings.length ? (
+          cardListings.map(({ listing, status }) => {
             const label = (
               <>
-                <Mark medium={row.medium} />
-                {media[row.medium].name}
+                <Mark medium={listing.medium} />
+                <span className="font-semibold">{media[listing.medium].name}</span>
+                <span className="whitespace-nowrap">{listingStatuses[status]}</span>
               </>
             );
-            return row.listing_url ? (
-              <a
-                className="inline-flex items-center gap-1 text-xs hover:underline"
-                key={row.medium}
-                target="_blank"
-                rel="noopener noreferrer"
-                href={row.listing_url}
-              >
-                {label}
-              </a>
-            ) : (
-              <span className="inline-flex items-center gap-1 text-xs" key={row.medium}>
-                {label}
-              </span>
+            const classes = `inline-flex flex-wrap items-center gap-1.5 rounded-lg border px-1.5 py-1 text-xs ${cardListingStyles[status]}`;
+            return (
+              <li key={listing.medium}>
+                {status === "listed" && listing.listing_url ? (
+                  <a
+                    className={classes + " hover:underline"}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    href={listing.listing_url}
+                  >
+                    {label}
+                  </a>
+                ) : (
+                  <span className={classes}>{label}</span>
+                )}
+              </li>
             );
           })
         ) : (
-          <span className="text-xs text-slate-500">掲載確認済みの媒体なし</span>
+          <li className="text-xs text-slate-500">掲載中・反映待ち・入稿下書きの媒体なし</li>
         )}
-      </div>
+      </ul>
       <div className="space-y-2 border-t border-slate-200 pt-3 text-xs tabular-nums">
         <div className="flex flex-wrap gap-x-3 gap-y-1">
           <b>{item.mandate_kind || "媒介種別未登録"}</b>
