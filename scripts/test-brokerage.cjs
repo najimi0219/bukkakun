@@ -86,3 +86,25 @@ test("入稿と最終編集の順序、媒体のURL、カードの契約状態",
   assert.equal(currentStage({availability_status:"closed",closed_stage:"settled"}),"settled");
   assert.equal(currentStage({availability_status:"available",closed_stage:"settled"}),"available");
 });
+
+test("非表示の対象に従来の終了と契約済・決済済が入る", () => {
+  const { currentStage, isFinishedStage } = model.exports;
+  for (const closed_stage of [null, "contracted", "settled"]) {
+    assert.equal(isFinishedStage(currentStage({ availability_status: "closed", closed_stage })), true);
+  }
+  for (const availability_status of ["available", "reserved", "negotiating", null]) {
+    assert.equal(isFinishedStage(currentStage({ availability_status })), false);
+  }
+});
+
+test("報告間の増減率は同じ指標を比較し、日数の違いを補正する", () => {
+  const { daysInMetricReport, metricChange } = model.exports;
+  assert.equal(daysInMetricReport({ from: "2026-11-28", to: "2026-12-01" }), 4);
+  const views = (total, measured) => ({ metric: "views", total, measured, previous: null });
+  assert.equal(metricChange(views(12, 3), views(20, 5), 3, 5), "±0%");
+  assert.equal(metricChange(views(30, 3), views(40, 5), 3, 5), "+25%");
+  assert.equal(metricChange(views(30, 5), views(40, 5), 5, 5), "−25%");
+  assert.equal(metricChange(views(3, 2), views(0, 2), 2, 2), "0から増加");
+  assert.equal(metricChange(views(0, 2), views(10, 2), 2, 2), "−100%");
+  assert.equal(metricChange(views(10, 1), views(12, 2), 2, 2), null);
+});

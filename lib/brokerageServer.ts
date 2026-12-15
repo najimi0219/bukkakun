@@ -22,11 +22,13 @@ import {
   type DailyReading,
   type Listing,
   type ManagementData,
+  type MediaMetricReport,
   type Metric,
+  type PropertyFaq,
   type ReportSeries,
 } from "./brokerage";
 
-import { activityInput, fileInput, graphInputs, screenshot, workspacePatch } from "./brokerageInputs";
+import { activityInput, faqInput, fileInput, graphInputs, screenshot, workspacePatch } from "./brokerageInputs";
 
 type DB = SupabaseClient;
 type Row = Record<string, unknown>;
@@ -226,6 +228,19 @@ function history(db: DB, tenant: string, property: string, shared: boolean) {
   });
 }
 
+async function recentMetricReports(db: DB, tenant: string, property: string): Promise<MediaMetricReport[]> {
+  return checked(await db.rpc("brokerage_recent_metric_reports", {
+    target_tenant: tenant,
+    target_property: property,
+  }));
+}
+
+async function propertyFaq(db: DB, tenant: string, property: string): Promise<PropertyFaq> {
+  const faq = checked(await db.from("brokerage_faq").select("items,revision")
+    .eq("tenant_id", tenant).eq("property_id", property).maybeSingle());
+  return faq ?? { items: [], revision: 0 };
+}
+
 export async function getReport(
   db: DB,
   tenant: string,
@@ -373,7 +388,11 @@ async function readListing(
     if (Date.parse(row.observed_at) > Date.parse(day.received)) day.received = row.observed_at;
     byDay.set(row.day, day);
   }
-  return { ...summarize(listing.medium, [...byDay.values()], period, listing, refresh), screenshot: graph.image };
+  return {
+    ...summarize(listing.medium, [...byDay.values()], period, listing, refresh),
+    reference: listing.reference,
+    screenshot: graph.image,
+  };
 }
 
 async function internalReadings(db: DB, tenant: string, property: PropertyRow, period: ReturnType<typeof reportPeriod>) {
@@ -421,6 +440,22 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
   const property = await loadProperty(db, tenant, id(body.propertyId));
   const today = japanDay();
   switch (body.action) {
+    case "faq":
+      return { faq: await propertyFaq(db, tenant, property.id) };
+    case "save-faq": {
+      if (!Number.isSafeInteger(body.revision) || (body.revision as number) < 0 || (body.revision as number) >= 2147483647)
+        throw new BrokerageError("Q&Aを開き直してください");
+      const items = faqInput(body.items);
+      const revision = checked(await db.rpc("brokerage_save_faq", {
+        target_tenant: tenant,
+        target_property: property.id,
+        expected: body.revision,
+        entries: items,
+      }));
+      return { faq: { items, revision } };
+    }
+    case "media-metrics":
+      return { reports: await recentMetricReports(db, tenant, property.id) };
     case "workspace": {
       const patch = workspacePatch(body, today);
       checked(
@@ -607,6 +642,8 @@ export async function sharedData(db: DB, body: Row) {
       return { data: await companyData(db, tenant, true) };
     case "shared-history":
       return { history: await history(db, tenant, id(body.propertyId), true) };
+    case "shared-media-metrics":
+      return { reports: await recentMetricReports(db, tenant, id(body.propertyId)) };
     case "shared-report":
       return { report: await getReport(db, tenant, id(body.propertyId), id(body.reportId), true) };
     default:

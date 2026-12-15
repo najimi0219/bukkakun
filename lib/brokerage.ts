@@ -78,6 +78,7 @@ export interface DailyReading {
 }
 export interface ReportSeries {
   medium: Source;
+  reference?: string | null;
   days: { day: string; counts: Counts }[];
   summaries: { metric: Metric; total: number; measured: number; previous: number | null }[];
   sources: string[];
@@ -108,6 +109,42 @@ export interface BrokerageReport {
   };
 }
 export type ManagementData = { company: Company; properties: BrokerageProperty[]; shareExpires?: string | null };
+
+export const defaultQuestions = {
+  sale_reason: "売却理由",
+  seller: "売主の属性（個人・業者、家族構成など）",
+  neighborhood: "近隣トラブル等",
+  notes: "留意点",
+  occupancy: "いつから住めるのか",
+  handover: "引渡しの条件",
+} as const;
+export type FaqItem = { id: string; question: string; answer: string };
+export type PropertyFaq = { items: FaqItem[]; revision: number };
+
+export type MediaMetricReport = {
+  deliveredOn: string;
+  from: string;
+  to: string;
+  series: Pick<ReportSeries, "medium" | "reference" | "summaries">[];
+};
+
+export function daysInMetricReport(report: Pick<MediaMetricReport, "from" | "to">) {
+  return Math.round((Date.parse(report.to) - Date.parse(report.from)) / 86_400_000) + 1;
+}
+
+export function metricChange(
+  latest: ReportSeries["summaries"][number],
+  prior: ReportSeries["summaries"][number],
+  latestDays: number,
+  priorDays: number,
+) {
+  if (latestDays < 1 || priorDays < 1 || latest.measured !== latestDays || prior.measured !== priorDays) return null;
+  if (prior.total === 0) return latest.total > 0 ? "0から増加" : "±0%";
+  const change = ((latest.total / latestDays) / (prior.total / priorDays) - 1) * 100;
+  const rounded = Math.round(change * 10) / 10;
+  if (!rounded) return change === 0 ? "±0%" : change > 0 ? "0.1%未満の増加" : "0.1%未満の減少";
+  return `${rounded > 0 ? "+" : "−"}${Math.abs(rounded).toLocaleString("ja-JP", { maximumFractionDigits: 1 })}%`;
+}
 
 export class BrokerageError extends Error {
   constructor(
@@ -386,6 +423,9 @@ export const stages = {
 export function currentStage(item: BrokerageProperty) {
   const stage = item.availability_status === "closed" && item.closed_stage ? item.closed_stage : item.availability_status;
   return stage && Object.hasOwnProperty.call(stages, stage) ? (stage as keyof typeof stages) : null;
+}
+export function isFinishedStage(stage: ReturnType<typeof currentStage>) {
+  return stage === "closed" || stage === "contracted" || stage === "settled";
 }
 export const mandates = ["一般媒介", "専任媒介", "専属専任媒介"];
 export const categories = {

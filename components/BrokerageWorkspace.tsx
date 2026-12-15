@@ -2,13 +2,14 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Building2, Clipboard, Link2, LockKeyhole, Search } from "lucide-react";
-import { currentStage, type Company, type ManagementData } from "@/lib/brokerage";
+import { currentStage, isFinishedStage, type Company, type ManagementData } from "@/lib/brokerage";
 import { PropertyCard } from "./BrokerageCard";
 import { BrokeragePropertyPanel } from "./BrokeragePropertyPanel";
 import { BrokerageRequestError, brokerageRequest } from "./brokerageClient";
 
 function leaveEditor() {
-  return !document.querySelector('[data-report-dirty="true"]') || confirm("報告書の未保存の変更を破棄して移動しますか？");
+  return !document.querySelector('[data-report-dirty="true"], [data-faq-dirty="true"]') ||
+    confirm("未保存の変更を破棄して移動しますか？");
 }
 
 function Message({ error }: { error: string }) {
@@ -35,7 +36,7 @@ function PropertyList({
   const query = search.trim().toLocaleLowerCase("ja-JP");
   const visible = data.properties.filter(
     (property) =>
-      (!hide || !["contracted", "settled"].includes(currentStage(property) || "")) &&
+      (!hide || !isFinishedStage(currentStage(property))) &&
       `${property.title} ${property.address} ${property.reins_id || ""}`.toLocaleLowerCase("ja-JP").includes(query),
   );
   const property = data.properties.find((item) => item.id === selected);
@@ -78,7 +79,7 @@ function PropertyList({
             checked={hide}
             onChange={(e) => setHide(e.target.checked)}
           />
-          契約済・決済済は非表示
+          終了・契約済・決済済は非表示
         </label>
         <label className="relative block w-full sm:max-w-xs">
           <span className="sr-only">物件を検索</span>

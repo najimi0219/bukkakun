@@ -12,6 +12,7 @@ import {
   type BrokerageReport,
   type Listing,
   type ListingStatus,
+  type MediaMetricReport,
   type Medium,
 } from "@/lib/brokerage";
 import { Mark } from "./BrokerageCard";
@@ -20,6 +21,8 @@ import { CompetitionEditor, Mandate, PropertyTasks } from "./BrokerageNotes";
 import { ReportEditor } from "./ReportEditor";
 import { yen } from "@/lib/brokerage";
 import { BrokerageReportView } from "./BrokerageReportView";
+import { BrokerageFaq } from "./BrokerageFaq";
+import { BrokerageMediaMetrics } from "./BrokerageMediaMetrics";
 import { brokerageRequest } from "./brokerageClient";
 
 type HistoryItem = Pick<BrokerageReport, "id" | "period_start" | "period_end" | "delivered_on">;
@@ -300,6 +303,8 @@ export function BrokeragePropertyPanel({
   const [medium, setMedium] = useState<Medium | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
+  const [metricReports, setMetricReports] = useState<MediaMetricReport[] | null>(null);
+  const [metricsError, setMetricsError] = useState("");
   const [report, setReport] = useState<BrokerageReport | null>(null);
   const reportArea = useRef<HTMLDivElement>(null);
   const [last, setLast] = useState(property.last_report_on || "");
@@ -350,6 +355,19 @@ export function BrokeragePropertyPanel({
       });
     return () => controller.abort();
   }, [property.id, tenantId, token]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setMetricsError("");
+    void brokerageRequest<{ reports: MediaMetricReport[] }>(
+      token ? "shared-media-metrics" : "media-metrics",
+      { tenantId, propertyId: property.id, token },
+      controller.signal,
+    ).then(({ reports }) => setMetricReports(reports)).catch(() => {
+      if (!controller.signal.aborted) setMetricsError("報告済みの係数を読み込めませんでした。");
+    });
+    return () => controller.abort();
+  }, [property.id, property.last_report_on, property.reported_through, tenantId, token]);
 
   function request<T>(action: string, input: Record<string, unknown> = {}) {
     return brokerageRequest<T>(action, { tenantId, propertyId: property.id, token, ...input });
@@ -452,10 +470,15 @@ export function BrokeragePropertyPanel({
             </div>
           </div>
         )}
+        {!shared && <BrokerageFaq tenantId={tenantId} propertyId={property.id} />}
         <h3 className="flex items-center gap-2 font-bold">
           <BarChart3 className="h-4 w-4 text-teal-700" />
           掲載媒体と反響
         </h3>
+        {metricsError && <p role="alert" className="text-xs text-red-800">{metricsError}</p>}
+        {metricReports?.length === 0 && (
+          <p className="text-xs text-slate-600">媒介報告を記録すると、媒体ごとに前回までの係数が表示されます。</p>
+        )}
         <div className="grid items-start gap-2 sm:grid-cols-2">
           {mediums
             .filter((m) => !shared || property.listings.some((l) => l.medium === m))
@@ -533,6 +556,7 @@ export function BrokeragePropertyPanel({
                       {item.note && <p className="whitespace-pre-wrap break-words">{item.note}</p>}
                     </div>
                   )}
+                  {item && metricReports && <BrokerageMediaMetrics medium={m} reports={metricReports} />}
                   {medium === m && !shared && (
                     <div className="mt-3">
                       <ListingEditor

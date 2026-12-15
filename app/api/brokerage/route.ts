@@ -60,7 +60,8 @@ export async function POST(request: NextRequest) {
       throw new BrokerageError("入力データを確認してください");
     }
     const action = body.action;
-    if (action === "shared" || action === "shared-history" || action === "shared-report") return json(await sharedData(brokerageDb(), body));
+    if (action === "shared" || action === "shared-history" || action === "shared-report" || action === "shared-media-metrics")
+      return json(await sharedData(brokerageDb(), body));
 
     const key = authKey();
     const cookie = { httpOnly: true, sameSite: "strict" as const, secure: request.nextUrl.protocol === "https:", path: "/api/brokerage" };

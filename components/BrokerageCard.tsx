@@ -5,6 +5,7 @@ import {
   type BrokerageProperty,
   type Medium,
   currentStage,
+  isFinishedStage,
   stages,
   media,
   listingStatuses,
@@ -63,7 +64,7 @@ export function PropertyCard({
     [editing, setEditing] = useState(false),
     [error, setError] = useState("");
   const stage = currentStage(item),
-    done = stage === "contracted" || stage === "settled";
+    done = isFinishedStage(stage);
   const today = japanDay(),
     pending = item.tasks?.filter((t) => !t.done) || [];
   const end = item.mandate_end,

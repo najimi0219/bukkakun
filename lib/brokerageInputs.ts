@@ -2,11 +2,13 @@ import {
   BrokerageError,
   categories,
   competitorStatuses,
+  defaultQuestions,
   isMedium,
   mandates,
   stages,
   validDay,
   type Activity,
+  type FaqItem,
   type Material,
   type Medium,
 } from "./brokerage";
@@ -32,6 +34,18 @@ function price(value: unknown) {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0 || value > 9999999999999)
     fail("価格を1円以上で入力してください");
   return value;
+}
+export function faqInput(value: unknown): FaqItem[] {
+  const ids = new Set<string>();
+  return rows(value).map((item) => {
+    const id = string(item.id, 64);
+    if (!/^[a-z0-9_-]+$/.test(id) || ids.has(id)) fail("Q&Aの項目を確認してください");
+    ids.add(id);
+    const question = Object.prototype.hasOwnProperty.call(defaultQuestions, id)
+      ? defaultQuestions[id as keyof typeof defaultQuestions]
+      : string(item.question, 150);
+    return { id, question, answer: string(item.answer, 4000, true) };
+  });
 }
 export function workspacePatch(body: Row, today: string) {
   if (!Number.isSafeInteger(body.revision)) fail();
