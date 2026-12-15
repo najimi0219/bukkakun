@@ -1,0 +1,149 @@
+import {
+  BrokerageError,
+  categories,
+  competitorStatuses,
+  isMedium,
+  mandates,
+  stages,
+  validDay,
+  type Activity,
+  type Material,
+  type Medium,
+} from "./brokerage";
+type Row = Record<string, unknown>;
+function fail(message = "入力項目を確認してください"): never {
+  throw new BrokerageError(message);
+}
+function string(value: unknown, max = 300, empty = false) {
+  if (typeof value !== "string" || value.length > max || (!empty && !value.trim()) || value.includes("\0")) fail();
+  return value.trim();
+}
+function date(value: unknown) {
+  if (value === "" || value === null) return "";
+  if (!validDay(value)) fail("日付を確認してください");
+  return value;
+}
+function rows(value: unknown): Row[] {
+  if (!Array.isArray(value) || value.length > 150 || value.some((item) => !item || typeof item !== "object"))
+    fail("項目は150件以内で入力してください");
+  return value;
+}
+function price(value: unknown) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0 || value > 9999999999999)
+    fail("価格を1円以上で入力してください");
+  return value;
+}
+export function workspacePatch(body: Row, today: string) {
+  if (!Number.isSafeInteger(body.revision)) fail();
+  switch (body.field) {
+    case "price":
+      return { price: price(body.value), before: Number.isSafeInteger(body.before) ? body.before : fail() };
+    case "stage": {
+      const stage = string(body.value);
+      if (!Object.prototype.hasOwnProperty.call(stages, stage)) fail();
+      return { stage, before: string(body.before) };
+    }
+    case "mandate": {
+      const kind = string(body.kind, 30, true),
+        start = date(body.start),
+        end = date(body.end);
+      if ((kind && !mandates.includes(kind)) || (start && end && end < start)) fail("媒介の種類と期間を確認してください");
+      return { mandate_kind: kind || null, mandate_start: start || null, mandate_end: end || null };
+    }
+    case "tasks":
+      return {
+        tasks: rows(body.items).map((item) => ({ text: string(item.text), done: item.done === true, due: date(item.due) })),
+      };
+    case "competition": {
+      const checked = date(body.checked);
+      if (!checked || checked > today) fail("競合物件の最終確認日を入力してください");
+      const ids = new Set();
+      const items = rows(body.items).map((item) => {
+        const id = string(item.id, 64),
+          status = string(item.status);
+        if (ids.has(id) || !Object.prototype.hasOwnProperty.call(competitorStatuses, status)) fail();
+        ids.add(id);
+        return {
+          id,
+          name: string(item.name, 120),
+          price: item.price === null ? null : price(item.price),
+          status,
+          note: string(item.note, 300, true),
+        };
+      });
+      return { competition: { checked, items } };
+    }
+    default:
+      return fail();
+  }
+}
+export function activityInput(value: unknown): Activity {
+  if (!value || typeof value !== "object") fail();
+  const a = value as Row;
+  const n = (v: unknown) =>
+    v === null
+      ? null
+      : typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 1000000
+        ? v
+        : fail("件数は0以上の整数で入力してください");
+  return {
+    calls: n(a.calls),
+    emails: n(a.emails),
+    tours: n(a.tours),
+    comment: string(a.comment, 5000, true),
+    other: string(a.other, 2000, true),
+    ongoing: string(a.ongoing, 2000, true),
+  };
+}
+export function screenshot(input: unknown) {
+  if (
+    typeof input !== "string" ||
+    input.length > 480000 ||
+    !/^data:image\/(?:png;base64,iVBORw0KGgo|jpeg;base64,\/9j\/)[A-Za-z0-9+/]+=*$/.test(input)
+  )
+    fail("グラフは350KB程度までのPNGまたはJPEGを使用してください");
+  return input;
+}
+export function graphInputs(value: unknown) {
+  const result: Partial<Record<Medium, string | null>> = {};
+  for (const [key, data] of Object.entries(value || {})) {
+    if (!isMedium(key)) fail();
+    result[key] = data === null ? null : screenshot(data);
+  }
+  return result;
+}
+export function fileInput(body: Row, linkOnly: boolean) {
+  const category = string(body.category) as Material["category"];
+  if (!Object.prototype.hasOwnProperty.call(categories, category)) fail();
+  const name = string(body.name, 240);
+  if (linkOnly) {
+    if (category === "flyer") fail();
+    const link = string(body.link, 1800);
+    if (!/^(?:[a-zA-Z]:[\\/]|\\\\|\/[^/])/.test(link)) {
+      let url: URL;
+      try {
+        url = new URL(link);
+      } catch {
+        fail("HTTPSのURLまたはフルパスを入力してください");
+      }
+      if (
+        url.protocol !== "https:" ||
+        url.username ||
+        url.password ||
+        /[?&#](?:token|access_token|password|session|auth|signature)=/i.test(decodeURIComponent(url.search + url.hash))
+      )
+        fail("認証情報を含まないHTTPSのURLを入力してください");
+      return { category, name, link: url.href, extension: null };
+    }
+    return { category, name, link, extension: null };
+  }
+  const extension = name.split(".").pop()?.toLowerCase();
+  if (
+    !extension ||
+    !(category === "flyer" ? /^(pdf|png|jpe?g|webp)$/ : /^(pdf|png|jpe?g|webp|docx?|xlsx?|pptx?|csv|zip|txt)$/).test(
+      extension,
+    )
+  )
+    fail("このファイル形式には対応していません");
+  return { category, name, link: null, extension };
+}

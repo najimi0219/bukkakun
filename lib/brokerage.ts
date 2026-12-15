@@ -3,13 +3,30 @@ export const media = {
   suumo: { name: "SUUMO", domains: ["suumo.jp", "suumo-knowledge.com"] },
   athome: { name: "アットホーム", domains: ["athome.jp", "athome.co.jp"] },
   homes: { name: "LIFULL HOME'S", domains: ["homes.co.jp", "lifull.com", "lifull.my.site.com"] },
+  realestate: { name: "リアルエステート", domains: ["realestate.co.jp"] },
+  japanproperty: { name: "ジャパンプロパティ", domains: ["japan-property.jp"] },
+  website: { name: "自社HP", domains: [] },
   yahoo: { name: "Yahoo!不動産", domains: ["realestate.yahoo.co.jp"] },
   rakumachi: { name: "楽待", domains: ["rakumachi.jp"] },
   kenbiya: { name: "健美家", domains: ["kenbiya.com"] },
 } as const;
 
-export const listingStatuses = { unknown: "未確認", listed: "掲載中", configured: "掲載設定済み", draft: "入稿下書き", ended: "掲載終了", unlisted: "未掲載" } as const;
-export const metricNames = { impressions: "一覧表示", views: "詳細閲覧", inquiries: "反響", favorites: "お気に入り", viewings: "内見依頼", offers: "買付" } as const;
+export const listingStatuses = {
+  unknown: "未確認",
+  listed: "掲載中",
+  configured: "掲載設定済み",
+  draft: "入稿下書き",
+  ended: "掲載終了",
+  unlisted: "未掲載",
+} as const;
+export const metricNames = {
+  impressions: "一覧表示",
+  views: "詳細閲覧",
+  inquiries: "反響",
+  favorites: "お気に入り",
+  viewings: "内見依頼",
+  offers: "買付",
+} as const;
 export type Medium = keyof typeof media;
 export type Metric = keyof typeof metricNames;
 export type Source = Medium | "bukkenlink";
@@ -22,10 +39,16 @@ export interface Listing {
   listing_url: string | null;
   metrics_url: string | null;
   admin_url?: string | null;
+  edit_url?: string | null;
+  submitted_on?: string | null;
+  edited_on?: string | null;
   note?: string | null;
   checked_on: string;
 }
-export interface Company { id: string; name: string }
+export interface Company {
+  id: string;
+  name: string;
+}
 export interface BrokerageProperty {
   id: string;
   title: string;
@@ -34,6 +57,15 @@ export interface BrokerageProperty {
   reins_id: string | null;
   availability_status: string | null;
   listings: Listing[];
+  closed_stage?: string | null;
+  mandate_start?: string | null;
+  mandate_end?: string | null;
+  mandate_kind?: string | null;
+  revision?: number;
+  tasks?: Task[];
+  competition?: Competition;
+  prices?: { at: string; before: number; after: number }[];
+  files?: Material[];
   last_report_on: string | null;
   next_report_on: string | null;
   reported_through: string | null;
@@ -54,13 +86,19 @@ export interface ReportSeries {
   checkedOn: string | null;
   refresh: "取得済み" | "接続なし" | "取得失敗" | null;
   analysis: string[];
+  screenshot?: string;
 }
 export interface BrokerageReport {
   id: string;
   period_start: string;
   period_end: string;
   delivered_on: string | null;
+  revision?: number;
   snapshot: {
+    activity?: Activity;
+    competition?: Competition;
+    price?: number;
+    pdfAt?: string;
     company: string;
     property: string;
     address: string;
@@ -72,7 +110,12 @@ export interface BrokerageReport {
 export type ManagementData = { company: Company; properties: BrokerageProperty[]; shareExpires?: string | null };
 
 export class BrokerageError extends Error {
-  constructor(message: string, readonly status = 400) { super(message); }
+  constructor(
+    message: string,
+    readonly status = 400,
+  ) {
+    super(message);
+  }
 }
 
 export function isMedium(value: unknown): value is Medium {
@@ -115,10 +158,20 @@ export function mediumUrl(medium: Medium, input: unknown) {
   try {
     if (typeof input !== "string" || input.length > 1800) throw new Error();
     const url = new URL(input.trim());
-    const official = media[medium].domains.some(domain => url.hostname === domain || url.hostname.endsWith("." + domain));
+    const official =
+      medium === "website" ||
+      media[medium].domains.some((domain) => url.hostname === domain || url.hostname.endsWith("." + domain));
     const fragments = [url.search, url.hash].join("&");
-    if (!official || url.protocol !== "https:" || url.username || url.password || url.port ||
-        /(?:[?&#]|^)(?:access[_-]?token|session(?:[_-]?id)?|sid|hsid|its|password|token|auth(?:entication)?|key|code|signature)=/i.test(decodeURIComponent(fragments))) {
+    if (
+      !official ||
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password ||
+      url.port ||
+      /(?:[?&#]|^)(?:access[_-]?token|session(?:[_-]?id)?|sid|hsid|its|password|token|auth(?:entication)?|key|code|signature)=/i.test(
+        decodeURIComponent(fragments),
+      )
+    ) {
       throw new Error();
     }
     return url.href;
@@ -129,15 +182,33 @@ export function mediumUrl(medium: Medium, input: unknown) {
 
 export function normalizeListing(value: Record<string, unknown>, today: string): Listing {
   const { medium, status, reference, checked_on } = value;
-  if (!isMedium(medium) || typeof status !== "string" || !Object.hasOwnProperty.call(listingStatuses, status)) throw new BrokerageError("媒体と掲載状況を確認してください");
-  if (typeof reference !== "string" || !/^[\w.\-/:]{0,120}$/.test(reference.trim())) throw new BrokerageError("媒体の物件IDを確認してください");
+  if (!isMedium(medium) || typeof status !== "string" || !Object.hasOwnProperty.call(listingStatuses, status))
+    throw new BrokerageError("媒体と掲載状況を確認してください");
+  if (typeof reference !== "string" || !/^[\w.\-/:]{0,120}$/.test(reference.trim()))
+    throw new BrokerageError("媒体の物件IDを確認してください");
   if (!validDay(checked_on) || checked_on > today) throw new BrokerageError("掲載確認日を確認してください");
   const { note } = value;
-  if (note != null && (typeof note !== "string" || note.trim().length > 500)) throw new BrokerageError("入稿メモは500文字以内で入力してください");
-  return { medium, status: status as ListingStatus, reference: reference.trim(), checked_on,
-    listing_url: mediumUrl(medium, value.listing_url), metrics_url: mediumUrl(medium, value.metrics_url),
+  const { submitted_on, edited_on } = value;
+  for (const date of [submitted_on, edited_on]) {
+    if (date && (!validDay(date) || date > today)) throw new BrokerageError("入稿日と最終編集日を確認してください");
+  }
+  if (typeof submitted_on === "string" && typeof edited_on === "string" && edited_on && edited_on < submitted_on)
+    throw new BrokerageError("最終編集日は入稿日以降を指定してください");
+  if (note != null && (typeof note !== "string" || note.trim().length > 500))
+    throw new BrokerageError("入稿メモは500文字以内で入力してください");
+  return {
+    medium,
+    status: status as ListingStatus,
+    reference: reference.trim(),
+    checked_on,
+    listing_url: mediumUrl(medium, value.listing_url),
+    metrics_url: mediumUrl(medium, value.metrics_url),
     ...(value.admin_url !== undefined ? { admin_url: mediumUrl(medium, value.admin_url) } : {}),
-    ...(note !== undefined ? { note: note?.trim() || null } : {}) };
+    ...(value.edit_url !== undefined ? { edit_url: mediumUrl(medium, value.edit_url) } : {}),
+    ...(submitted_on !== undefined ? { submitted_on: validDay(submitted_on) ? submitted_on : null } : {}),
+    ...(edited_on !== undefined ? { edited_on: validDay(edited_on) ? edited_on : null } : {}),
+    ...(note !== undefined ? { note: note?.trim() || null } : {}),
+  };
 }
 
 export function normalizeCounts(input: unknown) {
@@ -160,14 +231,27 @@ function readCsv(text: string): string[][] {
   let field = "";
   let quoted = false;
   let closed = false;
-  const endField = () => { row.push(field.trim()); field = ""; closed = false; };
-  const pushRow = () => { endField(); if (row.some(Boolean)) rows.push(row); row = []; };
+  const endField = () => {
+    row.push(field.trim());
+    field = "";
+    closed = false;
+  };
+  const pushRow = () => {
+    endField();
+    if (row.some(Boolean)) rows.push(row);
+    row = [];
+  };
   for (let i = 0; i < text.length; i++) {
     const char = text[i];
     if (quoted) {
       if (char !== '"') field += char;
-      else if (text[i + 1] === '"') { field += '"'; i++; }
-      else { quoted = false; closed = true; }
+      else if (text[i + 1] === '"') {
+        field += '"';
+        i++;
+      } else {
+        quoted = false;
+        closed = true;
+      }
     } else if (char === ",") endField();
     else if (char === "\n" || char === "\r") {
       if (char === "\r" && text[i + 1] === "\n") i++;
@@ -186,37 +270,51 @@ const metrics = Object.keys(metricNames) as Metric[];
 
 export function importDailyCsv(input: unknown, reference: string, today: string) {
   if (!reference) throw new BrokerageError("先にこの媒体の物件IDを登録してください");
-  if (typeof input !== "string" || input.length > 150_000) throw new BrokerageError("CSVは150,000文字以内で指定してください");
+  if (typeof input !== "string" || input.length > 150_000)
+    throw new BrokerageError("CSVは150,000文字以内で指定してください");
   const [header, ...rows] = readCsv(input.replace(/^\uFEFF/, ""));
   const dateIndex = header?.indexOf("日付") ?? -1;
   const refIndex = header?.indexOf("物件ID") ?? -1;
-  const columns = metrics.map(metric => [metric, header?.indexOf(metricNames[metric]) ?? -1] as const);
-  if (!header || new Set(header).size !== header.length || dateIndex < 0 || refIndex < 0 ||
-      columns.every(([, index]) => index < 0) || !rows.length || rows.length > 1500) {
+  const columns = metrics.map((metric) => [metric, header?.indexOf(metricNames[metric]) ?? -1] as const);
+  if (
+    !header ||
+    new Set(header).size !== header.length ||
+    dateIndex < 0 ||
+    refIndex < 0 ||
+    columns.every(([, index]) => index < 0) ||
+    !rows.length ||
+    rows.length > 1500
+  ) {
     throw new BrokerageError("日付・物件ID・指標を含む日別CSVを1〜1500行で指定してください");
   }
   const days = new Set<string>();
-  return rows.map((row, index) => {
-    const day = row[dateIndex];
-    if (row.length !== header.length || row[refIndex] !== reference || !validDay(day) || day > today || days.has(day)) {
-      throw new BrokerageError(`CSVの${index + 2}行目の日付・重複・媒体物件IDを確認してください`);
-    }
-    days.add(day);
-    const values: Record<string, number> = {};
-    for (const [metric, column] of columns) {
-      if (column < 0 || row[column] === "") continue;
-      if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(row[column])) throw new BrokerageError(`CSVの${index + 2}行目の指標を確認してください`);
-      values[metric] = Number(row[column].replaceAll(",", ""));
-    }
-    return { day, counts: Object.keys(values).length ? normalizeCounts(values) : {} };
-  }).filter(row => Object.keys(row.counts).length);
+  return rows
+    .map((row, index) => {
+      const day = row[dateIndex];
+      if (row.length !== header.length || row[refIndex] !== reference || !validDay(day) || day > today || days.has(day)) {
+        throw new BrokerageError(`CSVの${index + 2}行目の日付・重複・媒体物件IDを確認してください`);
+      }
+      days.add(day);
+      const values: Record<string, number> = {};
+      for (const [metric, column] of columns) {
+        if (column < 0 || row[column] === "") continue;
+        if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(row[column]))
+          throw new BrokerageError(`CSVの${index + 2}行目の指標を確認してください`);
+        values[metric] = Number(row[column].replaceAll(",", ""));
+      }
+      return { day, counts: Object.keys(values).length ? normalizeCounts(values) : {} };
+    })
+    .filter((row) => Object.keys(row.counts).length);
 }
 
 export function summarize(
-  source: Source, readings: DailyReading[], period: ReturnType<typeof reportPeriod>,
-  listing: Listing | null = null, refresh: ReportSeries["refresh"] = null
+  source: Source,
+  readings: DailyReading[],
+  period: ReturnType<typeof reportPeriod>,
+  listing: Listing | null = null,
+  refresh: ReportSeries["refresh"] = null,
 ): ReportSeries {
-  const byDay = new Map(readings.map(row => [row.day, row]));
+  const byDay = new Map(readings.map((row) => [row.day, row]));
   const days = Array.from({ length: period.length }, (_, index) => {
     const day = shiftDay(period.start, index);
     return { day, counts: byDay.get(day)?.counts || {} };
@@ -224,35 +322,174 @@ export function summarize(
   const summaries: ReportSeries["summaries"] = [];
   const analysis: string[] = [];
   for (const metric of metrics) {
-    const measured = days.filter(row => row.counts[metric] !== undefined);
+    const measured = days.filter((row) => row.counts[metric] !== undefined);
     if (!measured.length) continue;
     const total = measured.reduce((sum, row) => sum + (row.counts[metric] ?? 0), 0);
     const prior = days.map((_, index) => byDay.get(shiftDay(period.previousStart, index))?.counts[metric]);
-    const previous = measured.length === period.length && prior.every(value => value !== undefined)
-      ? prior.reduce<number>((sum, value) => sum + (value ?? 0), 0) : null;
+    const previous =
+      measured.length === period.length && prior.every((value) => value !== undefined)
+        ? prior.reduce<number>((sum, value) => sum + (value ?? 0), 0)
+        : null;
     summaries.push({ metric, total, measured: measured.length, previous });
     if ((metric === "views" || metric === "inquiries") && previous !== null) {
       const difference = total - previous;
-      const direction = difference === 0 ? "横ばいでした" : `${Math.abs(difference).toLocaleString("ja-JP")}${difference > 0 ? "増加" : "減少"}しました`;
+      const direction =
+        difference === 0
+          ? "横ばいでした"
+          : `${Math.abs(difference).toLocaleString("ja-JP")}${difference > 0 ? "増加" : "減少"}しました`;
       analysis.push(`${metricNames[metric]}は直前の同日数と比べて${direction}。`);
     }
   }
-  const paired = summaries.find(row => row.metric === "views")?.measured === period.length &&
-    summaries.find(row => row.metric === "inquiries")?.measured === period.length;
+  const paired =
+    summaries.find((row) => row.metric === "views")?.measured === period.length &&
+    summaries.find((row) => row.metric === "inquiries")?.measured === period.length;
   if (paired) {
-    const views = summaries.find(row => row.metric === "views")?.total ?? 0;
-    const inquiries = summaries.find(row => row.metric === "inquiries")?.total ?? 0;
-    if (views > 0) analysis.push(`詳細閲覧100回あたりの反響は${(100 * inquiries / views).toFixed(1)}件でした。`);
+    const views = summaries.find((row) => row.metric === "views")?.total ?? 0;
+    const inquiries = summaries.find((row) => row.metric === "inquiries")?.total ?? 0;
+    if (views > 0) analysis.push(`詳細閲覧100回あたりの反響は${((100 * inquiries) / views).toFixed(1)}件でした。`);
   }
   if (!summaries.length) analysis.push("この期間のデータが未取得です。");
-  else if (summaries.some(row => row.measured < period.length)) analysis.push("未取得日があります。合計は確認できた日の値です。");
+  else if (summaries.some((row) => row.measured < period.length))
+    analysis.push("未取得日があります。合計は確認できた日の値です。");
   if (summaries.length && (source === "suumo" || source === "homes" || source === "athome")) {
-    const absent = (["views", "inquiries"] as const).filter(metric => !summaries.some(row => row.metric === metric));
-    if (absent.length) analysis.push(`${absent.map(metric => metricNames[metric]).join("・")}は未取得です。`);
+    const absent = (["views", "inquiries"] as const).filter((metric) => !summaries.some((row) => row.metric === metric));
+    if (absent.length) analysis.push(`${absent.map((metric) => metricNames[metric]).join("・")}は未取得です。`);
   }
   if (refresh === "取得失敗") analysis.push("更新に失敗したため、保存済みデータを集計しました。");
-  const used = readings.filter(row => row.day >= period.start && row.day <= period.end);
-  const sources = Array.from(new Set(used.flatMap(row => row.sources)));
-  const observedAt = used.reduce<string | null>((latest, row) => latest === null || Date.parse(row.received) > Date.parse(latest) ? row.received : latest, null);
-  return { medium: source, days, summaries, sources, observedAt, channelStatus: listing?.status ?? null, checkedOn: listing?.checked_on ?? null, refresh, analysis };
+  const used = readings.filter((row) => row.day >= period.start && row.day <= period.end);
+  const sources = Array.from(new Set(used.flatMap((row) => row.sources)));
+  const observedAt = used.reduce<string | null>(
+    (latest, row) => (latest === null || Date.parse(row.received) > Date.parse(latest) ? row.received : latest),
+    null,
+  );
+  return {
+    medium: source,
+    days,
+    summaries,
+    sources,
+    observedAt,
+    channelStatus: listing?.status ?? null,
+    checkedOn: listing?.checked_on ?? null,
+    refresh,
+    analysis,
+  };
+}
+
+export const stages = {
+  available: "公開中",
+  reserved: "申込あり",
+  negotiating: "商談中",
+  contracted: "契約済",
+  settled: "決済済",
+  closed: "終了",
+} as const;
+export function currentStage(item: BrokerageProperty) {
+  const stage = item.availability_status === "closed" && item.closed_stage ? item.closed_stage : item.availability_status;
+  return stage && Object.hasOwnProperty.call(stages, stage) ? (stage as keyof typeof stages) : null;
+}
+export const mandates = ["一般媒介", "専任媒介", "専属専任媒介"];
+export const categories = {
+  flyer: "販売図面",
+  agent: "業者向け物件資料",
+  contract: "物件資料一式・契約書作成用",
+  competitor: "競合物件資料",
+};
+export type Material = {
+  id: string;
+  category: keyof typeof categories;
+  name: string;
+  link: string | null;
+  extension: string | null;
+};
+export type Task = { text: string; done: boolean; due: string };
+export const competitorStatuses = { active: "販売中", ended: "掲載終了", sold: "成約確認済み" };
+export type Rival = {
+  id: string;
+  name: string;
+  price: number | null;
+  status: keyof typeof competitorStatuses;
+  note: string;
+};
+export type Competition = { checked: string; items: Rival[] };
+export type Activity = {
+  comment: string;
+  calls: number | null;
+  emails: number | null;
+  tours: number | null;
+  other: string;
+  ongoing: string;
+};
+export const blankActivity: Activity = { comment: "", calls: null, emails: null, tours: null, other: "", ongoing: "" };
+export function yen(value: number) {
+  return (value / 10000).toLocaleString("ja-JP", { maximumFractionDigits: 4 }) + "万円";
+}
+
+export function draftComment(
+  series: ReportSeries[],
+  current: Competition | undefined,
+  previous: Competition | undefined,
+  price: number,
+  start: string,
+) {
+  const lines: string[] = [];
+  for (const row of series) {
+    const figures = row.summaries
+      .filter((m) => m.metric === "views" || m.metric === "inquiries")
+      .map(
+        (m) =>
+          metricNames[m.metric] +
+          m.total.toLocaleString("ja-JP") +
+          (m.metric === "views" ? "回" : "件") +
+          (m.measured < row.days.length
+            ? "（" + m.measured + "日分）"
+            : m.previous === null
+              ? ""
+              : "（直前同日数比" + (m.total > m.previous ? "+" : "") + (m.total - m.previous) + "）"),
+      );
+    if (figures.length)
+      lines.push(
+        (row.medium === "bukkenlink" ? "BukkenLink" : media[row.medium].name) + "では" + figures.join("、") + "でした。",
+      );
+  }
+  if (!current?.checked || current.checked < start) {
+    lines.push("この期間の競合状況は未確認です。");
+    return lines.join("\n");
+  }
+  const active = current.items.filter((item) => item.status === "active");
+  lines.push(current.checked + "時点で、確認した競合のうち販売中は" + active.length + "件です。");
+  const compare = previous?.checked && previous.checked < current.checked ? previous : null;
+  for (const item of current.items) {
+    const before = compare?.items.find((r) => r.id === item.id);
+    if (before?.status === item.status) continue;
+    const name = item.name + (item.price ? "（募集価格 " + yen(item.price) + "）" : "");
+    if (item.status === "sold")
+      lines.push(
+        name +
+          "は成約を確認しました。" +
+          (item.price && item.price < price
+            ? "当物件より募集価格が低く、価格差が購入の後押しになった可能性があります。"
+            : ""),
+      );
+    if (item.status === "ended") lines.push(name + "は掲載が終了しました。成約の有無は未確認です。");
+    if (compare && item.status === "active") lines.push(name + "の販売を新たに確認しました。");
+  }
+  if (compare) {
+    const old = compare.items.filter((r) => r.status === "active");
+    const delta = active.length - old.length;
+    if (delta > 0)
+      lines.push(
+        "前回より販売中が" + delta + "件増え、競争が強まる可能性があります。写真や紹介文で当物件の特徴を伝えましょう。",
+      );
+    if (delta < 0 && old.every((o) => current.items.some((i) => i.id === o.id)))
+      lines.push("販売中が前回より" + -delta + "件減り、類似物件の希少性が高まっている可能性があります。");
+  }
+  return lines.join("\n");
+}
+
+export function competitionLines(input: Competition) {
+  return input.items.length
+    ? input.items.map((r) =>
+        [r.name, r.price ? yen(r.price) : "募集価格未確認", competitorStatuses[r.status], r.note].filter(Boolean).join("　"),
+      )
+    : ["確認範囲で競合物件はありません。"];
 }

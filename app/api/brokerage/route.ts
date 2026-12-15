@@ -48,10 +48,10 @@ export async function POST(request: NextRequest) {
   if (!sameOrigin(request)) return json({ error: "BukkenLinkの画面から操作してください" }, 403);
   try {
     let body: Record<string, unknown>;
-    if (Number(request.headers.get("content-length")) > 650_000) throw new BrokerageError("入力データが大きすぎます", 413);
+    if (Number(request.headers.get("content-length")) > 3_750_000) throw new BrokerageError("入力データが大きすぎます", 413);
     try {
       const text = await request.text();
-      if (text.length > 650_000) throw new BrokerageError("入力データが大きすぎます", 413);
+      if (text.length > 3_750_000) throw new BrokerageError("入力データが大きすぎます", 413);
       const parsed = JSON.parse(text);
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
       body = parsed;

@@ -62,3 +62,27 @@ test("report distinguishes missing days from zero and compares fully covered met
   assert.equal(output.observedAt, observed);
   assert.deepEqual(summarize("reins", [], period).summaries, []);
 });
+
+test("競合の掲載終了と成約を区別し、比較できる場合だけ増減を伝える",()=>{
+  const {draftComment}=model.exports;
+  const row={id:"a",name:"駅前",price:30000000,status:"active",note:""};
+  const previous={checked:"2026-12-01",items:[row]};
+  const compare=(items,checked="2026-12-15")=>draftComment([],{checked,items},previous,40000000,"2026-12-01");
+  assert.match(compare([{...row,status:"sold"}]),/価格差/);
+  assert.match(compare([{...row,status:"sold"}]),/希少性/);
+  assert.doesNotMatch(compare([{...row,status:"ended"}]),/価格差|成約を確認/);
+  assert.doesNotMatch(compare([{...row,status:"sold",price:50000000}]),/価格差/);
+  assert.doesNotMatch(compare([]),/希少性/);
+  assert.match(compare([row,{...row,id:"b"}]),/競争が強まる/);
+  assert.match(compare([],"2026-11-30"),/未確認/);
+});
+
+test("入稿と最終編集の順序、媒体のURL、カードの契約状態",()=>{
+  const {normalizeListing,currentStage}=model.exports;
+  const row={medium:"japanproperty",reference:"JP-01",status:"listed",checked_on:"2026-12-15",submitted_on:"2026-12-12",edited_on:"2026-12-13",edit_url:"https://www.japan-property.jp/login"};
+  assert.equal(normalizeListing(row,"2026-12-15").edited_on,row.edited_on);
+  assert.throws(()=>normalizeListing({...row,edited_on:"2026-12-11"},"2026-12-15"));
+  assert.throws(()=>normalizeListing({...row,medium:"suumo"},"2026-12-15"));
+  assert.equal(currentStage({availability_status:"closed",closed_stage:"settled"}),"settled");
+  assert.equal(currentStage({availability_status:"available",closed_stage:"settled"}),"available");
+});

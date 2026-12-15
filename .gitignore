@@ -10,4 +10,5 @@ next-env.d.ts
 supabase/.branches
 supabase/.temp
 supabase/logs
+/public/brokerage-pdf/
 

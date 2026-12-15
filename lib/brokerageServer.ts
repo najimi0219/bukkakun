@@ -1,35 +1,66 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import {
-  BrokerageError, importDailyCsv, isMedium, japanDay, media, normalizeCounts, normalizeListing, reportPeriod,
-  shiftDay, summarize, validDay, type BrokerageProperty, type BrokerageReport, type Company, type Counts,
-  type DailyReading, type Listing, type ManagementData, type Metric, type ReportSeries,
+  blankActivity,
+  draftComment,
+  type Material,
+  BrokerageError,
+  importDailyCsv,
+  isMedium,
+  japanDay,
+  media,
+  normalizeCounts,
+  normalizeListing,
+  reportPeriod,
+  shiftDay,
+  summarize,
+  validDay,
+  type BrokerageProperty,
+  type BrokerageReport,
+  type Company,
+  type Counts,
+  type DailyReading,
+  type Listing,
+  type ManagementData,
+  type Metric,
+  type ReportSeries,
 } from "./brokerage";
+
+import { activityInput, fileInput, graphInputs, screenshot, workspacePatch } from "./brokerageInputs";
 
 type DB = SupabaseClient;
 type Row = Record<string, unknown>;
-const reportFields = "id,period_start,period_end,delivered_on,snapshot";
+const reportFields = "id,period_start,period_end,delivered_on,revision,snapshot";
 const propertyFields = "id,title,address,price,reins_id,availability_status,created_at";
 type PropertyRow = Omit<BrokerageProperty, keyof Schedule | "listings"> & { created_at: string };
-interface Schedule {
+interface Schedule
+  extends Pick<
+    BrokerageProperty,
+    "closed_stage" | "mandate_start" | "mandate_end" | "mandate_kind" | "prices" | "competition" | "tasks" | "revision"
+  > {
   last_report_on: string | null;
   next_report_on: string | null;
   reported_through: string | null;
 }
 const emptySchedule: Schedule = { last_report_on: null, next_report_on: null, reported_through: null };
-const scheduleFields = "last_report_on,next_report_on,reported_through";
-const sharedListingFields = "medium,status,reference,listing_url,metrics_url,checked_on";
-const listingFields = `${sharedListingFields},admin_url,note` as const;
+const sharedDates = "last_report_on,next_report_on,reported_through,closed_stage,mandate_kind,mandate_start,mandate_end";
+const scheduleFields = `${sharedDates},prices,tasks,competition,revision` as const;
+const sharedListingFields = "medium,status,reference,listing_url,metrics_url,checked_on,submitted_on,edited_on";
+const listingFields = `${sharedListingFields},admin_url,edit_url,note` as const;
 
 export function brokerageDb() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const secret = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !secret) throw new BrokerageError("媒介管理のデータベース接続が未設定です", 503);
-  return createClient(url, secret, { auth: { persistSession: false, autoRefreshToken: false }, global: { fetch: (input, init) => fetch(input, { ...init, cache: "no-store" }) } });
+  return createClient(url, secret, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: (input, init) => fetch(input, { ...init, cache: "no-store" }) },
+  });
 }
 
 export function id(value: unknown): string {
-  if (typeof value !== "string" || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value)) throw new BrokerageError("会社または物件の指定を確認してください");
+  if (typeof value !== "string" || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value))
+    throw new BrokerageError("会社または物件の指定を確認してください");
   return value.toLowerCase();
 }
 
@@ -42,7 +73,9 @@ function checked<T>(result: { data: T; error: { code?: string; message: string }
   return result.data;
 }
 
-async function pages<T>(range: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>) {
+async function pages<T>(
+  range: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+) {
   const results: T[] = [];
   const size = 500;
   for (let from = 0; ; from += size) {
@@ -63,14 +96,48 @@ async function company(db: DB, tenant: string): Promise<Company> {
 }
 
 export async function companyData(db: DB, tenant: string, shared = false): Promise<ManagementData> {
-  const [owner, properties, schedules, listings, share] = await Promise.all([
+  const [owner, properties, schedules, listings, share, files] = await Promise.all([
     company(db, tenant),
-    pages<PropertyRow>((from, to) => db.from("properties").select(propertyFields).eq("tenant_id", tenant).order("created_at", { ascending: false }).order("id").range(from, to)),
-    pages<Schedule & { property_id: string }>((from, to) => db.from("brokerage_settings").select(`property_id,${scheduleFields}`).eq("tenant_id", tenant).order("property_id").range(from, to)),
-    pages<Listing & { property_id: string }>((from, to) => db.from("brokerage_listings")
-      .select(shared ? `property_id,${sharedListingFields}` : `property_id,${listingFields}`).eq("tenant_id", tenant)
-      .order("property_id").order("medium").range(from, to).overrideTypes<Array<Listing & { property_id: string }>, { merge: false }>()),
+    pages<PropertyRow>((from, to) =>
+      db
+        .from("properties")
+        .select(propertyFields)
+        .eq("tenant_id", tenant)
+        .order("created_at", { ascending: false })
+        .order("id")
+        .range(from, to),
+    ),
+    pages<Schedule & { property_id: string }>((from, to) =>
+      db
+        .from("brokerage_settings")
+        .select(`property_id,${shared ? sharedDates : scheduleFields}`)
+        .eq("tenant_id", tenant)
+        .order("property_id")
+        .range(from, to)
+        .overrideTypes<Array<Schedule & { property_id: string }>, { merge: false }>(),
+    ),
+    pages<Listing & { property_id: string }>((from, to) =>
+      db
+        .from("brokerage_listings")
+        .select(shared ? `property_id,${sharedListingFields}` : `property_id,${listingFields}`)
+        .eq("tenant_id", tenant)
+        .order("property_id")
+        .order("medium")
+        .range(from, to)
+        .overrideTypes<Array<Listing & { property_id: string }>, { merge: false }>(),
+    ),
     shared ? null : db.from("brokerage_shares").select("expires_at").eq("tenant_id", tenant).maybeSingle(),
+    shared
+      ? []
+      : pages<Material & { property_id: string }>((from, to) =>
+          db
+            .from("brokerage_files")
+            .select("property_id,id,name,category,link,extension")
+            .eq("tenant_id", tenant)
+            .order("created_at", { ascending: false })
+            .order("id")
+            .range(from, to),
+        ),
   ]);
   const schedulesByProperty = new Map(schedules.map(({ property_id, ...dates }) => [property_id, dates]));
   const listingsByProperty = new Map<string, Listing[]>();
@@ -82,7 +149,10 @@ export async function companyData(db: DB, tenant: string, shared = false): Promi
   return {
     company: owner,
     properties: properties.map(({ created_at, ...property }) => ({
-      ...property, ...(schedulesByProperty.get(property.id) ?? emptySchedule), listings: listingsByProperty.get(property.id) ?? [],
+      ...property,
+      ...(shared ? {} : { files: files.filter((f) => f.property_id === property.id) }),
+      ...(schedulesByProperty.get(property.id) ?? emptySchedule),
+      listings: listingsByProperty.get(property.id) ?? [],
     })),
     ...(share ? { shareExpires: checked(share)?.expires_at ?? null } : {}),
   };
@@ -94,8 +164,14 @@ function digest(token: string) {
 
 export async function companyFromShare(db: DB, token: unknown) {
   if (typeof token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw new BrokerageError("閲覧リンクが無効です", 404);
-  const share = checked(await db.from("brokerage_shares").select("tenant_id").eq("digest", digest(token))
-    .gt("expires_at", new Date().toISOString()).maybeSingle());
+  const share = checked(
+    await db
+      .from("brokerage_shares")
+      .select("tenant_id")
+      .eq("digest", digest(token))
+      .gt("expires_at", new Date().toISOString())
+      .maybeSingle(),
+  );
   if (!share) throw new BrokerageError("閲覧リンクが無効か期限切れです", 404);
   return share.tenant_id as string;
 }
@@ -106,10 +182,15 @@ export async function manageShare(db: DB, tenant: string, action: string, validF
     return {};
   }
   await company(db, tenant);
-  if (validFor !== 7 && validFor !== 30 && validFor !== 90) throw new BrokerageError("閲覧リンクの有効期間を確認してください");
+  if (validFor !== 7 && validFor !== 30 && validFor !== 90)
+    throw new BrokerageError("閲覧リンクの有効期間を確認してください");
   const token = randomBytes(32).toString("base64url");
   const expires = new Date(Date.now() + validFor * 86_400_000).toISOString();
-  checked(await db.from("brokerage_shares").upsert({ tenant_id: tenant, digest: digest(token), expires_at: expires }, { onConflict: "tenant_id" }));
+  checked(
+    await db
+      .from("brokerage_shares")
+      .upsert({ tenant_id: tenant, digest: digest(token), expires_at: expires }, { onConflict: "tenant_id" }),
+  );
   return { path: "/company-properties#" + token, expires };
 }
 
@@ -117,43 +198,88 @@ async function loadProperty(db: DB, tenant: string, propertyId: string) {
   const [propertyResult, scheduleResult, listingResult] = await Promise.all([
     db.from("properties").select(propertyFields).eq("tenant_id", tenant).eq("id", propertyId).maybeSingle(),
     db.from("brokerage_settings").select(scheduleFields).eq("tenant_id", tenant).eq("property_id", propertyId).maybeSingle(),
-    db.from("brokerage_listings").select(listingFields).eq("tenant_id", tenant).eq("property_id", propertyId).order("medium"),
+    db
+      .from("brokerage_listings")
+      .select(listingFields)
+      .eq("tenant_id", tenant)
+      .eq("property_id", propertyId)
+      .order("medium"),
   ]);
   const property = checked(propertyResult) as PropertyRow | null;
   if (!property) throw new BrokerageError("この会社の物件が見つかりません", 404);
-  return { ...property, ...(checked(scheduleResult) as Schedule | null ?? emptySchedule), listings: checked(listingResult) as Listing[] };
+  return {
+    ...property,
+    ...((checked(scheduleResult) as Schedule | null) ?? emptySchedule),
+    listings: checked(listingResult) as Listing[],
+  };
 }
 
 function history(db: DB, tenant: string, property: string, shared: boolean) {
   return pages((from, to) => {
-    const query = db.from("brokerage_reports").select("id,period_start,period_end,delivered_on")
-      .eq("tenant_id", tenant).eq("property_id", property);
+    const query = db
+      .from("brokerage_reports")
+      .select("id,period_start,period_end,delivered_on")
+      .eq("tenant_id", tenant)
+      .eq("property_id", property);
     if (shared) query.not("delivered_on", "is", null);
     return query.order("created_at", { ascending: false }).order("id").range(from, to);
   });
 }
 
-export async function getReport(db: DB, tenant: string, property: string, report: string, shared: boolean): Promise<BrokerageReport> {
-  const query = db.from("brokerage_reports").select(reportFields).eq("tenant_id", tenant).eq("property_id", property).eq("id", report);
+export async function getReport(
+  db: DB,
+  tenant: string,
+  property: string,
+  report: string,
+  shared: boolean,
+): Promise<BrokerageReport> {
+  const query = db
+    .from("brokerage_reports")
+    .select(reportFields)
+    .eq("tenant_id", tenant)
+    .eq("property_id", property)
+    .eq("id", report);
   if (shared) query.not("delivered_on", "is", null);
   const result = checked(await query.maybeSingle());
   if (!result) throw new BrokerageError("報告書が見つかりません", 404);
   return result as BrokerageReport;
 }
 
-async function recordDaily(db: DB, tenant: string, property: string, listing: Listing,
-  entries: { day: string; counts: Counts }[], source: string, observed: string) {
+async function recordDaily(
+  db: DB,
+  tenant: string,
+  property: string,
+  listing: Listing,
+  entries: { day: string; counts: Counts }[],
+  source: string,
+  observed: string,
+) {
   if (!entries.length) return;
-  checked(await db.rpc("brokerage_record_daily", {
-    target_tenant: tenant, target_property: property, target_medium: listing.medium, target_reference: listing.reference,
-    readings: entries.flatMap(row => Object.entries(row.counts).map(([metric, value]) => ({ day: row.day, metric, value }))),
-    source_name: source, observed,
-  }));
+  checked(
+    await db.rpc("brokerage_record_daily", {
+      target_tenant: tenant,
+      target_property: property,
+      target_medium: listing.medium,
+      target_reference: listing.reference,
+      readings: entries.flatMap((row) =>
+        Object.entries(row.counts).map(([metric, value]) => ({ day: row.day, metric, value })),
+      ),
+      source_name: source,
+      observed,
+    }),
+  );
 }
 
-async function refreshListing(db: DB, tenant: string, property: string, listing: Listing, period: ReturnType<typeof reportPeriod>): Promise<ReportSeries["refresh"]> {
+async function refreshListing(
+  db: DB,
+  tenant: string,
+  property: string,
+  listing: Listing,
+  period: ReturnType<typeof reportPeriod>,
+  graph: { image?: string },
+): Promise<ReportSeries["refresh"]> {
   const config = process.env.BUKKENLINK_METRIC_FEEDS;
-  if (!config || !listing.reference || (listing.status === "unlisted" || listing.status === "draft")) return "接続なし";
+  if (!config || !listing.reference || listing.status === "unlisted" || listing.status === "draft") return "接続なし";
   try {
     const feeds = JSON.parse(config) as Record<string, Partial<Record<Listing["medium"], { url: string; token: string }>>>;
     const feed = feeds[tenant]?.[listing.medium];
@@ -163,10 +289,15 @@ async function refreshListing(db: DB, tenant: string, property: string, listing:
     url.searchParams.set("propertyId", property);
     url.searchParams.set("reference", listing.reference);
     url.searchParams.set("from", period.previousStart);
+    url.searchParams.set("reportFrom", period.start);
     url.searchParams.set("to", period.end);
     const observed = new Date().toISOString();
-    const response = await fetch(url, { headers: { Accept: "application/json", Authorization: "Bearer " + feed.token },
-      cache: "no-store", redirect: "error", signal: AbortSignal.timeout(8000) });
+    const response = await fetch(url, {
+      headers: { Accept: "application/json", Authorization: "Bearer " + feed.token },
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(8000),
+    });
     if (!response.ok || !response.body) throw new Error();
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -176,32 +307,64 @@ async function refreshListing(db: DB, tenant: string, property: string, listing:
       const read = await reader.read();
       if (read.done) break;
       size += read.value.byteLength;
-      if (size > 260_000) { await reader.cancel(); throw new Error(); }
+      if (size > 750_000) {
+        await reader.cancel();
+        throw new Error();
+      }
       body += decoder.decode(read.value, { stream: true });
     }
     const data = JSON.parse(body + decoder.decode());
-    if (data.tenantId !== tenant || data.propertyId !== property || data.reference !== listing.reference ||
-        data.medium !== listing.medium || !Array.isArray(data.days) || data.days.length > 732) throw new Error();
+    if (
+      data.tenantId !== tenant ||
+      data.propertyId !== property ||
+      data.reference !== listing.reference ||
+      data.medium !== listing.medium ||
+      !Array.isArray(data.days) ||
+      data.days.length > 732
+    )
+      throw new Error();
     const days = new Set<string>();
-    const entries = (data.days as Row[]).map(row => {
-      if (!validDay(row.day) || row.day < period.previousStart || row.day > period.end || days.has(row.day)) throw new Error();
+    const entries = (data.days as Row[]).map((row) => {
+      if (!validDay(row.day) || row.day < period.previousStart || row.day > period.end || days.has(row.day))
+        throw new Error();
       days.add(row.day);
       return { day: row.day, counts: normalizeCounts(row.counts) };
     });
     await recordDaily(db, tenant, property, listing, entries, media[listing.medium].name + "連携データ", observed);
+    if (data.screenshot && data.screenshot.from === period.start && data.screenshot.to === period.end) {
+      graph.image = screenshot(data.screenshot.image);
+    }
     return "取得済み";
   } catch {
     return "取得失敗";
   }
 }
 
-async function readListing(db: DB, tenant: string, property: string, listing: Listing, period: ReturnType<typeof reportPeriod>) {
-  const refresh = await refreshListing(db, tenant, property, listing, period);
-  const rows = listing.reference ? await pages<{ day: string; metric: Metric; value: number; source: string; observed_at: string }>(
-    (from, to) => db.from("brokerage_daily").select("day,metric,value,source,observed_at")
-      .eq("tenant_id", tenant).eq("property_id", property).eq("medium", listing.medium).eq("reference", listing.reference)
-      .gte("day", period.previousStart).lte("day", period.end).order("day").order("metric").range(from, to)
-  ) : [];
+async function readListing(
+  db: DB,
+  tenant: string,
+  property: string,
+  listing: Listing,
+  period: ReturnType<typeof reportPeriod>,
+) {
+  const graph: { image?: string } = {};
+  const refresh = await refreshListing(db, tenant, property, listing, period, graph);
+  const rows = listing.reference
+    ? await pages<{ day: string; metric: Metric; value: number; source: string; observed_at: string }>((from, to) =>
+        db
+          .from("brokerage_daily")
+          .select("day,metric,value,source,observed_at")
+          .eq("tenant_id", tenant)
+          .eq("property_id", property)
+          .eq("medium", listing.medium)
+          .eq("reference", listing.reference)
+          .gte("day", period.previousStart)
+          .lte("day", period.end)
+          .order("day")
+          .order("metric")
+          .range(from, to),
+      )
+    : [];
   const byDay = new Map<string, DailyReading>();
   for (const row of rows) {
     const day = byDay.get(row.day) ?? { day: row.day, counts: {}, sources: [], received: row.observed_at };
@@ -210,18 +373,33 @@ async function readListing(db: DB, tenant: string, property: string, listing: Li
     if (Date.parse(row.observed_at) > Date.parse(day.received)) day.received = row.observed_at;
     byDay.set(row.day, day);
   }
-  return summarize(listing.medium, [...byDay.values()], period, listing, refresh);
+  return { ...summarize(listing.medium, [...byDay.values()], period, listing, refresh), screenshot: graph.image };
 }
 
 async function internalReadings(db: DB, tenant: string, property: PropertyRow, period: ReturnType<typeof reportPeriod>) {
   const captured = new Date().toISOString();
-  const rows = await pages<{ created_at: string; kind: string }>((from, to) => db.from("inquiries").select("created_at,kind")
-    .eq("tenant_id", tenant).eq("property_id", property.id).gte("created_at", period.previousStart + "T00:00:00+09:00")
-    .lte("created_at", captured).order("created_at").order("id").range(from, to));
+  const rows = await pages<{ created_at: string; kind: string }>((from, to) =>
+    db
+      .from("inquiries")
+      .select("created_at,kind")
+      .eq("tenant_id", tenant)
+      .eq("property_id", property.id)
+      .gte("created_at", period.previousStart + "T00:00:00+09:00")
+      .lte("created_at", captured)
+      .order("created_at")
+      .order("id")
+      .range(from, to),
+  );
   const data = new Map<string, DailyReading>();
   const created = japanDay(new Date(property.created_at));
   for (let day = period.previousStart; day <= period.end; day = shiftDay(day, 1)) {
-    if (day >= created) data.set(day, { day, counts: { inquiries: 0, viewings: 0, offers: 0 }, sources: ["BukkenLinkの問い合わせ記録"], received: captured });
+    if (day >= created)
+      data.set(day, {
+        day,
+        counts: { inquiries: 0, viewings: 0, offers: 0 },
+        sources: ["BukkenLinkの問い合わせ記録"],
+        received: captured,
+      });
   }
   for (const row of rows) {
     const day = data.get(japanDay(new Date(row.created_at)));
@@ -243,66 +421,244 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
   const property = await loadProperty(db, tenant, id(body.propertyId));
   const today = japanDay();
   switch (body.action) {
+    case "workspace": {
+      const patch = workspacePatch(body, today);
+      checked(
+        await db.rpc("brokerage_update_workspace", {
+          target_tenant: tenant,
+          target_property: property.id,
+          expected: body.revision,
+          patch,
+        }),
+      );
+      return {};
+    }
+    case "material-link":
+    case "material-start":
+    case "material-finish":
+    case "material-open":
+    case "material-remove":
+      return materialAction(db, tenant, property.id, body);
     case "save-listing": {
       const input = body.listing;
-      const listing = normalizeListing(input && typeof input === "object" ? input as Row : {}, today);
-      checked(await db.from("brokerage_listings").upsert({ tenant_id: tenant, property_id: property.id, ...listing }, { onConflict: "property_id,medium" }));
+      const listing = normalizeListing(input && typeof input === "object" ? (input as Row) : {}, today);
+      checked(
+        await db
+          .from("brokerage_listings")
+          .upsert({ tenant_id: tenant, property_id: property.id, ...listing }, { onConflict: "property_id,medium" }),
+      );
       return { listing };
     }
     case "import-metrics": {
       if (!isMedium(body.medium)) throw new BrokerageError("媒体を確認してください");
-      const listing = property.listings.find(row => row.medium === body.medium);
+      const listing = property.listings.find((row) => row.medium === body.medium);
       if (!listing) throw new BrokerageError("先に媒体を登録してください");
       const rows = importDailyCsv(body.csv, listing.reference, today);
       if (!rows.length) throw new BrokerageError("CSVに取込対象の数値がありません");
       const filename = typeof body.filename === "string" ? body.filename.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 120) : "";
-      await recordDaily(db, tenant, property.id, listing, rows, filename ? "CSV " + filename : "CSV取込", new Date().toISOString());
+      await recordDaily(
+        db,
+        tenant,
+        property.id,
+        listing,
+        rows,
+        filename ? "CSV " + filename : "CSV取込",
+        new Date().toISOString(),
+      );
       return { count: rows.length };
     }
     case "save-dates": {
       const last = readDate(body.last);
       const next = readDate(body.next);
-      if ((last && last > today) || (last && next && next <= last)) throw new BrokerageError("前回実施日と次回予定日を確認してください");
-      checked(await db.rpc("brokerage_save_dates", { target_tenant: tenant, target_property: property.id, actual: last, next_date: next }));
+      if ((last && last > today) || (last && next && next <= last))
+        throw new BrokerageError("前回実施日と次回予定日を確認してください");
+      checked(
+        await db.rpc("brokerage_save_dates", {
+          target_tenant: tenant,
+          target_property: property.id,
+          actual: last,
+          next_date: next,
+        }),
+      );
       return {};
     }
+    case "save-report": {
+      const draft = await getReport(db, tenant, property.id, id(body.reportId), false);
+      if (draft.delivered_on || draft.revision !== body.revision)
+        throw new BrokerageError("報告済みまたは別の編集があるため、履歴を開き直してください", 409);
+      const changes = graphInputs(body.graphs);
+      const snapshot = {
+        ...draft.snapshot,
+        activity: activityInput(body.activity),
+        pdfAt: body.pdf ? new Date().toISOString() : undefined,
+        series: draft.snapshot.series.map((row) =>
+          row.medium !== "bukkenlink" && changes[row.medium] !== undefined
+            ? { ...row, screenshot: changes[row.medium] ?? undefined }
+            : row,
+        ),
+      };
+      const result = checked(
+        await db
+          .from("brokerage_reports")
+          .update({ snapshot, revision: (draft.revision ?? 0) + 1 })
+          .eq("tenant_id", tenant)
+          .eq("property_id", property.id)
+          .eq("id", draft.id)
+          .eq("revision", draft.revision)
+          .is("delivered_on", null)
+          .select(reportFields)
+          .maybeSingle(),
+      );
+      if (!result) throw new BrokerageError("更新されました。履歴から再度開いてください", 409);
+      return { report: result as BrokerageReport };
+    }
+    case "preview-metrics":
     case "create-report": {
       const period = reportPeriod(property.last_report_on, property.reported_through, body.start, today);
       const [owner, internal, ...series] = await Promise.all([
-        company(db, tenant), internalReadings(db, tenant, property, period),
-        ...property.listings.map(listing => readListing(db, tenant, property.id, listing, period)),
+        company(db, tenant),
+        internalReadings(db, tenant, property, period),
+        ...property.listings.map((listing) => readListing(db, tenant, property.id, listing, period)),
       ]);
+      const latest = checked(
+        await db
+          .from("brokerage_reports")
+          .select("snapshot")
+          .eq("tenant_id", tenant)
+          .eq("property_id", property.id)
+          .not("delivered_on", "is", null)
+          .order("delivered_on", { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+      )?.snapshot as BrokerageReport["snapshot"] | undefined;
       const snapshot: BrokerageReport["snapshot"] = {
-        company: owner.name, property: property.title, address: property.address, nextReportOn: property.next_report_on,
-        createdAt: new Date().toISOString(), series: [...series, internal],
+        competition: property.competition,
+        price: property.price,
+        activity: {
+          ...blankActivity,
+          ongoing: latest?.activity?.ongoing || "",
+          comment: draftComment(
+            [...series, internal],
+            property.competition,
+            latest?.competition,
+            property.price,
+            period.start,
+          ),
+        },
+        company: owner.name,
+        property: property.title,
+        address: property.address,
+        nextReportOn: property.next_report_on,
+        createdAt: new Date().toISOString(),
+        series: [...series, internal],
       };
-      const result = checked(await db.from("brokerage_reports").insert({
-        tenant_id: tenant, property_id: property.id, period_start: period.start, period_end: period.end,
-        base_report_on: property.last_report_on, base_reported_through: property.reported_through, snapshot,
-      }).select(reportFields).single());
+      if (body.action === "preview-metrics")
+        return {
+          report: { id: "preview", period_start: period.start, period_end: period.end, delivered_on: null, snapshot },
+        };
+      const result = checked(
+        await db
+          .from("brokerage_reports")
+          .insert({
+            tenant_id: tenant,
+            property_id: property.id,
+            period_start: period.start,
+            period_end: period.end,
+            base_report_on: property.last_report_on,
+            base_reported_through: property.reported_through,
+            snapshot,
+          })
+          .select(reportFields)
+          .single(),
+      );
       return { report: result as BrokerageReport };
     }
     case "deliver-report": {
       const reportId = id(body.reportId);
       const actual = readDate(body.actual);
       const next = readDate(body.next);
-      if (!actual || actual > today || (next && next <= actual)) throw new BrokerageError("実施日と次回報告日を確認してください");
+      if (!actual || actual > today || (next && next <= actual))
+        throw new BrokerageError("実施日と次回報告日を確認してください");
       await getReport(db, tenant, property.id, reportId, false);
-      checked(await db.rpc("brokerage_deliver_report", { target_tenant: tenant, target_property: property.id, target_report: reportId, actual, next_date: next }));
+      checked(
+        await db.rpc("brokerage_deliver_report", {
+          target_tenant: tenant,
+          target_property: property.id,
+          target_report: reportId,
+          actual,
+          next_date: next,
+        }),
+      );
       return { report: await getReport(db, tenant, property.id, reportId, false) };
     }
-    case "history": return { history: await history(db, tenant, property.id, false) };
-    case "report": return { report: await getReport(db, tenant, property.id, id(body.reportId), false) };
-    default: throw new BrokerageError("媒介管理の操作を確認してください");
+    case "history":
+      return { history: await history(db, tenant, property.id, false) };
+    case "report":
+      return { report: await getReport(db, tenant, property.id, id(body.reportId), false) };
+    default:
+      throw new BrokerageError("媒介管理の操作を確認してください");
   }
 }
 
 export async function sharedData(db: DB, body: Row) {
   const tenant = await companyFromShare(db, body.token);
   switch (body.action) {
-    case "shared": return { data: await companyData(db, tenant, true) };
-    case "shared-history": return { history: await history(db, tenant, id(body.propertyId), true) };
-    case "shared-report": return { report: await getReport(db, tenant, id(body.propertyId), id(body.reportId), true) };
-    default: throw new BrokerageError("閲覧操作を確認してください");
+    case "shared":
+      return { data: await companyData(db, tenant, true) };
+    case "shared-history":
+      return { history: await history(db, tenant, id(body.propertyId), true) };
+    case "shared-report":
+      return { report: await getReport(db, tenant, id(body.propertyId), id(body.reportId), true) };
+    default:
+      throw new BrokerageError("閲覧操作を確認してください");
   }
+}
+
+async function materialAction(db: DB, tenant: string, property: string, body: Row) {
+  const bucket = db.storage.from("brokerage-private");
+  const files = () => db.from("brokerage_files");
+  const prefix = tenant + "/" + property + "/";
+  if (body.action === "material-open" || body.action === "material-remove") {
+    const file = checked(
+      await files()
+        .select("id,extension,category")
+        .eq("tenant_id", tenant)
+        .eq("property_id", property)
+        .eq("id", id(body.fileId))
+        .maybeSingle(),
+    );
+    if (!file) throw new BrokerageError("資料が見つかりません", 404);
+    const path = prefix + file.id + "." + file.extension;
+    if (body.action === "material-remove") {
+      if (file.extension) {
+        const removed = await bucket.remove(file.category === "flyer" ? [path, path + ".thumb.jpg"] : [path]);
+        if (removed.error) throw new BrokerageError("ファイルを削除できませんでした");
+      }
+      checked(await files().delete().eq("tenant_id", tenant).eq("property_id", property).eq("id", file.id));
+      return {};
+    }
+    if (!file.extension) throw new BrokerageError("ファイルがありません");
+    const url = await bucket.createSignedUrl(body.thumb && file.category === "flyer" ? path + ".thumb.jpg" : path, 180);
+    if (!url.data) throw new BrokerageError("資料を開けませんでした");
+    return { url: url.data.signedUrl };
+  }
+  const input = fileInput(body, body.action === "material-link");
+  const fileId = body.action === "material-finish" ? id(body.fileId) : randomUUID();
+  if (input.extension) {
+    const path = prefix + fileId + "." + input.extension;
+    const paths = input.category === "flyer" ? [path, path + ".thumb.jpg"] : [path];
+    if (body.action === "material-start") {
+      const urls = await Promise.all(
+        paths.map(async (p) => {
+          const result = await bucket.createSignedUploadUrl(p);
+          if (!result.data) throw new BrokerageError("アップロードの準備に失敗しました");
+          return result.data.signedUrl;
+        }),
+      );
+      return { fileId, urls };
+    }
+    for (const p of paths) if (!(await bucket.exists(p)).data) throw new BrokerageError("アップロードを確認できません");
+  }
+  checked(await files().insert({ ...input, id: fileId, tenant_id: tenant, property_id: property }));
+  return {};
 }
