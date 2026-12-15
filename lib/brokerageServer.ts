@@ -18,7 +18,8 @@ interface Schedule {
 }
 const emptySchedule: Schedule = { last_report_on: null, next_report_on: null, reported_through: null };
 const scheduleFields = "last_report_on,next_report_on,reported_through";
-const listingFields = "medium,status,reference,listing_url,metrics_url,checked_on";
+const sharedListingFields = "medium,status,reference,listing_url,metrics_url,checked_on";
+const listingFields = `${sharedListingFields},admin_url,note` as const;
 
 export function brokerageDb() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -66,7 +67,9 @@ export async function companyData(db: DB, tenant: string, shared = false): Promi
     company(db, tenant),
     pages<PropertyRow>((from, to) => db.from("properties").select(propertyFields).eq("tenant_id", tenant).order("created_at", { ascending: false }).order("id").range(from, to)),
     pages<Schedule & { property_id: string }>((from, to) => db.from("brokerage_settings").select(`property_id,${scheduleFields}`).eq("tenant_id", tenant).order("property_id").range(from, to)),
-    pages<Listing & { property_id: string }>((from, to) => db.from("brokerage_listings").select(`property_id,${listingFields}`).eq("tenant_id", tenant).order("property_id").order("medium").range(from, to)),
+    pages<Listing & { property_id: string }>((from, to) => db.from("brokerage_listings")
+      .select(shared ? `property_id,${sharedListingFields}` : `property_id,${listingFields}`).eq("tenant_id", tenant)
+      .order("property_id").order("medium").range(from, to).overrideTypes<Array<Listing & { property_id: string }>, { merge: false }>()),
     shared ? null : db.from("brokerage_shares").select("expires_at").eq("tenant_id", tenant).maybeSingle(),
   ]);
   const schedulesByProperty = new Map(schedules.map(({ property_id, ...dates }) => [property_id, dates]));
@@ -150,7 +153,7 @@ async function recordDaily(db: DB, tenant: string, property: string, listing: Li
 
 async function refreshListing(db: DB, tenant: string, property: string, listing: Listing, period: ReturnType<typeof reportPeriod>): Promise<ReportSeries["refresh"]> {
   const config = process.env.BUKKENLINK_METRIC_FEEDS;
-  if (!config || !listing.reference || listing.status === "unlisted") return "接続なし";
+  if (!config || !listing.reference || (listing.status === "unlisted" || listing.status === "draft")) return "接続なし";
   try {
     const feeds = JSON.parse(config) as Record<string, Partial<Record<Listing["medium"], { url: string; token: string }>>>;
     const feed = feeds[tenant]?.[listing.medium];

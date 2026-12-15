@@ -11,7 +11,7 @@ import { brokerageRequest } from "./brokerageClient";
 
 type HistoryItem = Pick<BrokerageReport, "id" | "period_start" | "period_end" | "delivered_on">;
 const mediums = Object.keys(media) as Medium[];
-const statusColor = { listed: "bg-emerald-50 text-emerald-800", ended: "bg-slate-100 text-slate-600", unlisted: "bg-slate-100 text-slate-600", unknown: "bg-amber-50 text-amber-900" };
+const statusColor = { draft: "bg-slate-100 text-slate-600", configured: "bg-sky-50 text-sky-800", listed: "bg-emerald-50 text-emerald-800", ended: "bg-slate-100 text-slate-600", unlisted: "bg-slate-100 text-slate-600", unknown: "bg-amber-50 text-amber-900" };
 
 export function ListingBadge({ listing }: { listing: Listing }) {
   return <span className={`badge shrink-0 ${statusColor[listing.status]}`}>{media[listing.medium].name} · {listingStatuses[listing.status]}</span>;
@@ -19,9 +19,10 @@ export function ListingBadge({ listing }: { listing: Listing }) {
 
 function MediumLinks({ listing }: { listing: Listing }) {
   return <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-    {listing.listing_url && <a className="inline-flex items-center gap-1 font-semibold text-teal-800 hover:underline" href={listing.listing_url} target="_blank" rel="noopener noreferrer">掲載ページ<ArrowUpRight className="h-3.5 w-3.5" /></a>}
+    {listing.listing_url && <a className="inline-flex items-center gap-1 font-semibold text-teal-800 hover:underline" href={listing.listing_url} target="_blank" rel="noopener noreferrer">公開ページ<ArrowUpRight className="h-3.5 w-3.5" /></a>}
     {listing.metrics_url && <a className="inline-flex items-center gap-1 font-semibold text-teal-800 hover:underline" href={listing.metrics_url} target="_blank" rel="noopener noreferrer">反響・アクセス<ArrowUpRight className="h-3.5 w-3.5" /></a>}
-    {!listing.listing_url && !listing.metrics_url && <span className="text-slate-500">リンク未登録</span>}
+    {listing.admin_url && <a className="inline-flex items-center gap-1 font-semibold text-teal-800 hover:underline" href={listing.admin_url} target="_blank" rel="noopener noreferrer">入稿画面<ArrowUpRight className="h-3.5 w-3.5" /></a>}
+    {!listing.listing_url && !listing.metrics_url && !listing.admin_url && <span className="text-slate-500">リンク未登録</span>}
   </div>;
 }
 
@@ -33,6 +34,8 @@ function ListingEditor({ medium, listing, reinsId, busy, onSave, onImport }: {
   const [status, setStatus] = useState<ListingStatus>(listing?.status || "unknown");
   const [reference, setReference] = useState(listing?.reference ?? (medium === "reins" ? reinsId ?? "" : ""));
   const [listingUrl, setListingUrl] = useState(listing?.listing_url ?? "");
+  const [adminUrl, setAdminUrl] = useState(listing?.admin_url ?? "");
+  const [note, setNote] = useState(listing?.note ?? "");
   const [metricsUrl, setMetricsUrl] = useState(listing?.metrics_url ?? "");
   const [checkedOn, setCheckedOn] = useState(listing?.checked_on || japanDay());
   const dirty = !listing || reference.trim() !== listing.reference;
@@ -40,15 +43,17 @@ function ListingEditor({ medium, listing, reinsId, busy, onSave, onImport }: {
   return <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
     <form className="grid gap-3 sm:grid-cols-2" onSubmit={event => {
       event.preventDefault();
-      onSave({ medium, status, reference, listing_url: listingUrl, metrics_url: metricsUrl, checked_on: checkedOn });
+      onSave({ medium, status, reference, listing_url: listingUrl, admin_url: adminUrl, metrics_url: metricsUrl, note, checked_on: checkedOn });
     }}>
       <label className="label">掲載状況<select className="input mt-1" aria-label="掲載状況" value={status} onChange={event => setStatus(event.target.value as ListingStatus)}>
         {Object.entries(listingStatuses).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select></label>
       <label className="label">掲載確認日<input required type="date" max={japanDay()} className="input mt-1" value={checkedOn} onChange={event => setCheckedOn(event.target.value)} /></label>
       <label className="label sm:col-span-2">媒体の物件ID<input className="input mt-1" maxLength={120} value={reference} onChange={event => setReference(event.target.value)} /></label>
-      <label className="label">掲載ページURL<input className="input mt-1" type="url" placeholder="https://" value={listingUrl} onChange={event => setListingUrl(event.target.value)} /></label>
+      <label className="label">公開ページURL<input className="input mt-1" type="url" placeholder="https://" value={listingUrl} onChange={event => setListingUrl(event.target.value)} /></label>
+      <label className="label">入稿画面URL<input className="input mt-1" type="url" placeholder="https://" value={adminUrl} onChange={event => setAdminUrl(event.target.value)} /></label>
       <label className="label">反響・アクセス管理URL<input className="input mt-1" type="url" placeholder="https://" value={metricsUrl} onChange={event => setMetricsUrl(event.target.value)} /></label>
+      <label className="label sm:col-span-2">入稿メモ<textarea className="input mt-1" rows={2} maxLength={500} value={note} onChange={event => setNote(event.target.value)} /></label>
       <div className="sm:col-span-2"><button className="btn-secondary" disabled={busy}>媒体情報を保存</button></div>
     </form>
     <div className="mt-4 border-t border-slate-200 pt-4">
@@ -169,6 +174,7 @@ export function BrokeragePropertyPanel({ property, tenantId, token, onRefresh }:
           {property.listings.map(item => <li key={item.medium} className="flex flex-wrap items-center justify-between gap-2 py-3">
             <div><ListingBadge listing={item} /><p className="mt-1 text-xs text-slate-600">{item.checked_on}確認{item.reference ? ` · ${item.reference}` : ""}</p></div>
             <MediumLinks listing={item} />
+            {item.note && <p className="w-full whitespace-pre-wrap text-xs leading-relaxed text-slate-600">{item.note}</p>}
           </li>)}
         </ul> : <p className="text-sm text-slate-500">媒体の掲載状況は未登録です。</p>}
         {!shared && <>

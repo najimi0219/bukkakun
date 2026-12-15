@@ -8,7 +8,7 @@ export const media = {
   kenbiya: { name: "健美家", domains: ["kenbiya.com"] },
 } as const;
 
-export const listingStatuses = { unknown: "未確認", listed: "掲載中", ended: "掲載終了", unlisted: "未掲載" } as const;
+export const listingStatuses = { unknown: "未確認", listed: "掲載中", configured: "掲載設定済み", draft: "入稿下書き", ended: "掲載終了", unlisted: "未掲載" } as const;
 export const metricNames = { impressions: "一覧表示", views: "詳細閲覧", inquiries: "反響", favorites: "お気に入り", viewings: "内見依頼", offers: "買付" } as const;
 export type Medium = keyof typeof media;
 export type Metric = keyof typeof metricNames;
@@ -21,6 +21,8 @@ export interface Listing {
   reference: string;
   listing_url: string | null;
   metrics_url: string | null;
+  admin_url?: string | null;
+  note?: string | null;
   checked_on: string;
 }
 export interface Company { id: string; name: string }
@@ -116,7 +118,7 @@ export function mediumUrl(medium: Medium, input: unknown) {
     const official = media[medium].domains.some(domain => url.hostname === domain || url.hostname.endsWith("." + domain));
     const fragments = [url.search, url.hash].join("&");
     if (!official || url.protocol !== "https:" || url.username || url.password || url.port ||
-        /(?:[?&#]|^)(?:access[_-]?token|session(?:id)?|sid|password|token|auth(?:entication)?|key|code|signature)=/i.test(decodeURIComponent(fragments))) {
+        /(?:[?&#]|^)(?:access[_-]?token|session(?:[_-]?id)?|sid|hsid|its|password|token|auth(?:entication)?|key|code|signature)=/i.test(decodeURIComponent(fragments))) {
       throw new Error();
     }
     return url.href;
@@ -130,8 +132,12 @@ export function normalizeListing(value: Record<string, unknown>, today: string):
   if (!isMedium(medium) || typeof status !== "string" || !Object.hasOwnProperty.call(listingStatuses, status)) throw new BrokerageError("媒体と掲載状況を確認してください");
   if (typeof reference !== "string" || !/^[\w.\-/:]{0,120}$/.test(reference.trim())) throw new BrokerageError("媒体の物件IDを確認してください");
   if (!validDay(checked_on) || checked_on > today) throw new BrokerageError("掲載確認日を確認してください");
+  const { note } = value;
+  if (note != null && (typeof note !== "string" || note.trim().length > 500)) throw new BrokerageError("入稿メモは500文字以内で入力してください");
   return { medium, status: status as ListingStatus, reference: reference.trim(), checked_on,
-    listing_url: mediumUrl(medium, value.listing_url), metrics_url: mediumUrl(medium, value.metrics_url) };
+    listing_url: mediumUrl(medium, value.listing_url), metrics_url: mediumUrl(medium, value.metrics_url),
+    ...(value.admin_url !== undefined ? { admin_url: mediumUrl(medium, value.admin_url) } : {}),
+    ...(note !== undefined ? { note: note?.trim() || null } : {}) };
 }
 
 export function normalizeCounts(input: unknown) {
