@@ -162,7 +162,7 @@ export async function companyData(db: DB, tenant: string, shared = false): Promi
   }
   return {
     company: owner,
-    properties: properties.map(({ created_at, ...property }) => ({
+    properties: properties.filter((property) => !shared || property.availability_status !== "preparing").map(({ created_at, ...property }) => ({
       ...property,
       ...(shared ? {} : { files: files.filter((f) => f.property_id === property.id) }),
       ...(schedulesByProperty.get(property.id) ?? emptySchedule),
@@ -731,15 +731,20 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
 
 export async function sharedData(db: DB, body: Row) {
   const tenant = await companyFromShare(db, body.token);
+  if (body.action === "shared") return { data: await companyData(db, tenant, true) };
+
+  const property = id(body.propertyId);
+  const available = checked(await db.from("properties").select("availability_status")
+    .eq("tenant_id", tenant).eq("id", property).maybeSingle());
+  const visible = available && available.availability_status !== "preparing";
   switch (body.action) {
-    case "shared":
-      return { data: await companyData(db, tenant, true) };
     case "shared-history":
-      return { history: await history(db, tenant, id(body.propertyId), true) };
+      return { history: visible ? await history(db, tenant, property, true) : [] };
     case "shared-media-metrics":
-      return { reports: await recentMetricReports(db, tenant, id(body.propertyId)) };
+      return { reports: visible ? await recentMetricReports(db, tenant, property) : [] };
     case "shared-report":
-      return { report: await getReport(db, tenant, id(body.propertyId), id(body.reportId), true) };
+      if (!visible) throw new BrokerageError("報告書が見つかりません", 404);
+      return { report: await getReport(db, tenant, property, id(body.reportId), true) };
     default:
       throw new BrokerageError("閲覧操作を確認してください");
   }

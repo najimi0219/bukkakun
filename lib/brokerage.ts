@@ -413,6 +413,7 @@ export function summarize(
 }
 
 export const stages = {
+  preparing: "媒介準備中",
   available: "公開中",
   reserved: "申込あり",
   negotiating: "商談中",
@@ -462,6 +463,10 @@ export type Activity = {
 export const blankActivity: Activity = { comment: "", calls: null, emails: null, tours: null, other: "", ongoing: "" };
 export function yen(value: number) {
   return (value / 10000).toLocaleString("ja-JP", { maximumFractionDigits: 4 }) + "万円";
+}
+
+export function propertyPriceLabel(property: BrokerageProperty) {
+  return currentStage(property) === "preparing" ? "参考価格 " + yen(property.price) : yen(property.price);
 }
 
 export function draftComment(

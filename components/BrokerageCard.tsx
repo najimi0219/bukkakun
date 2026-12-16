@@ -9,7 +9,7 @@ import {
   stages,
   media,
   listingStatuses,
-  yen,
+  propertyPriceLabel,
   japanDay,
   shiftDay,
 } from "@/lib/brokerage";
@@ -143,10 +143,10 @@ export function PropertyCard({
                   className="inline-flex items-center gap-1 font-bold tabular-nums"
                   title="価格を修正"
                 >
-                  {yen(item.price)} <Pencil size={13} />
+                  {propertyPriceLabel(item)} <Pencil size={13} />
                 </button>
               ) : (
-                yen(item.price)
+                propertyPriceLabel(item)
               ))}
           </div>
         </div>

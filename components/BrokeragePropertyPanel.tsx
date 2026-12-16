@@ -8,6 +8,7 @@ import {
   listingStatuses,
   media,
   nextReportStart,
+  propertyPriceLabel,
   type BrokerageProperty,
   type BrokerageReport,
   type Listing,
@@ -19,7 +20,6 @@ import { Mark } from "./BrokerageCard";
 import { Materials } from "./BrokerageFiles";
 import { CompetitionEditor, Mandate, PropertyTasks } from "./BrokerageNotes";
 import { ReportEditor } from "./ReportEditor";
-import { yen } from "@/lib/brokerage";
 import { BrokerageReportView } from "./BrokerageReportView";
 import { BrokerageFaq } from "./BrokerageFaq";
 import { BrokerageOperations } from "./BrokerageOperations";
@@ -465,7 +465,7 @@ export function BrokeragePropertyPanel({
           <div className="grid gap-5 lg:grid-cols-2">
             <Materials scope={scope} files={property.files || []} category="flyer" refresh={onRefresh} />
             <div className="space-y-4 rounded-xl bg-slate-50 p-4">
-              <p className="text-xl font-bold">{yen(property.price)}</p>
+              <p className="text-xl font-bold">{propertyPriceLabel(property)}</p>
               <Mandate {...notes} />
               <p className="text-xs text-slate-600">販売状況と価格は一覧カードで変更できます。</p>
             </div>

@@ -169,12 +169,14 @@ export const VIEWING_METHOD_LABEL: Record<ViewingMethod, string> = {
 
 // 物件の販売状況 (公開/申込あり/商談中/終了)
 export type AvailabilityStatus =
+  | "preparing"
   | "available"
   | "reserved"
   | "negotiating"
   | "closed";
 
 export const AVAILABILITY_STATUS_LABEL: Record<AvailabilityStatus, string> = {
+  preparing: "媒介準備中",
   available: "公開中",
   reserved: "申込あり",
   negotiating: "商談中",
@@ -182,6 +184,7 @@ export const AVAILABILITY_STATUS_LABEL: Record<AvailabilityStatus, string> = {
 };
 
 export const AVAILABILITY_STATUS_COLOR: Record<AvailabilityStatus, string> = {
+  preparing: "bg-amber-100 text-amber-700",
   available: "bg-emerald-100 text-emerald-700",
   reserved: "bg-amber-100 text-amber-700",
   negotiating: "bg-sky-100 text-sky-700",
