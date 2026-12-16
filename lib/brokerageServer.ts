@@ -29,6 +29,18 @@ import {
 } from "./brokerage";
 
 import { activityInput, faqInput, fileInput, graphInputs, screenshot, workspacePatch } from "./brokerageInputs";
+import {
+  agentComment,
+  emptyViewing,
+  manualAgentInput,
+  operationRevision,
+  viewingInput,
+  viewingMethods,
+  type AgentInquiry,
+  type FormAgentInquiry,
+  type ManualAgentInquiry,
+  type ViewingDetails,
+} from "./brokerageOperations";
 
 type DB = SupabaseClient;
 type Row = Record<string, unknown>;
@@ -436,10 +448,92 @@ function readDate(value: unknown) {
   return value;
 }
 
+async function propertyOperations(db: DB, tenant: string, property: string) {
+  const [savedViewing, forms, notes] = await Promise.all([
+    db.from("brokerage_viewing").select("details,revision").eq("tenant_id", tenant).eq("property_id", property)
+      .maybeSingle().overrideTypes<{ details: ViewingDetails; revision: number } | null>(),
+    pages<FormAgentInquiry>((from, to) => db.from("inquiries")
+      .select("id,company_name,contact_name,email,phone,message,status,created_at,kind,viewing_preferred_at,viewing_method")
+      .eq("tenant_id", tenant).eq("property_id", property).order("created_at", { ascending: false }).order("id").range(from, to)),
+    pages<{ id: string; manual: ManualAgentInquiry | null; comment: string; revision: number }>((from, to) =>
+      db.from("brokerage_agent_notes").select("id,manual,comment,revision")
+        .eq("tenant_id", tenant).eq("property_id", property).order("id").range(from, to)),
+  ]);
+  let viewing = checked(savedViewing);
+  if (!viewing) {
+    const legacy = checked(await db.from("properties").select("viewing_methods").eq("tenant_id", tenant).eq("id", property).single());
+    const configured = Array.isArray(legacy?.viewing_methods) ? legacy.viewing_methods as unknown[] : [];
+    const methods = configured.filter((method): method is keyof typeof viewingMethods =>
+      typeof method === "string" && Object.hasOwn(viewingMethods, method));
+    viewing = { details: { ...emptyViewing, methods: [...new Set(methods)] }, revision: 0 };
+  }
+
+  const annotations = new Map(notes.filter((row) => !row.manual).map((row) => [row.id, row]));
+  const inquiries: AgentInquiry[] = forms.map((details) => ({
+    id: details.id, source: "form", details,
+    comment: annotations.get(details.id)?.comment ?? "",
+    revision: annotations.get(details.id)?.revision ?? 0,
+  }));
+  for (const { id, manual, comment, revision } of notes) {
+    if (manual) inquiries.push({ id, source: "manual", details: manual, comment, revision });
+  }
+  return { viewing, inquiries };
+}
+
+async function saveOperationsRow(
+  db: DB,
+  table: "brokerage_viewing" | "brokerage_agent_notes",
+  scope: { tenant_id: string; property_id: string; id?: string },
+  updates: Row,
+  expected: number,
+  source?: "form" | "manual",
+) {
+  const values = { ...updates, revision: expected + 1 };
+  const conflict = () => new BrokerageError("別の操作で更新されました。物件を開き直してから編集してください", 409);
+  if (expected === 0) {
+    const result = await db.from(table).insert({ ...scope, ...values });
+    if (result.error?.code === "23505") throw conflict();
+    checked(result);
+  } else {
+    let query = db.from(table).update(values).match(scope).eq("revision", expected);
+    if (source === "form") query = query.eq("inquiry_id", scope.id!);
+    if (source === "manual") query = query.is("inquiry_id", null);
+    const row = checked(await query.select("revision").maybeSingle());
+    if (!row) throw conflict();
+  }
+  return values.revision;
+}
+
 export async function propertyAction(db: DB, tenant: string, body: Row) {
   const property = await loadProperty(db, tenant, id(body.propertyId));
   const today = japanDay();
   switch (body.action) {
+    case "property-operations":
+      return propertyOperations(db, tenant, property.id);
+    case "save-viewing-operations": {
+      const details = viewingInput(body.details);
+      const revision = await saveOperationsRow(db, "brokerage_viewing", { tenant_id: tenant, property_id: property.id },
+        { details }, operationRevision(body.revision));
+      return { viewing: { details, revision } };
+    }
+    case "save-agent-inquiry": {
+      const inquiryId = id(body.inquiryId);
+      const scope = { tenant_id: tenant, property_id: property.id, id: inquiryId };
+      const expected = operationRevision(body.revision);
+      const comment = agentComment(body.comment);
+      if (body.source === "manual") {
+        const details = manualAgentInput(body.details, today);
+        const revision = await saveOperationsRow(db, "brokerage_agent_notes", scope, { manual: details, comment }, expected, "manual");
+        return { entry: { source: "manual", id: inquiryId, details, comment, revision } satisfies AgentInquiry };
+      }
+      if (body.source !== "form") throw new BrokerageError("問い合わせの受付経路を確認してください");
+      const details: FormAgentInquiry | null = checked(await db.from("inquiries")
+        .select("id,company_name,contact_name,email,phone,message,status,created_at,kind,viewing_preferred_at,viewing_method")
+        .eq("tenant_id", tenant).eq("property_id", property.id).eq("id", inquiryId).maybeSingle());
+      if (!details) throw new BrokerageError("この物件の問い合わせが見つかりません", 404);
+      const revision = await saveOperationsRow(db, "brokerage_agent_notes", scope, { inquiry_id: inquiryId, comment }, expected, "form");
+      return { entry: { source: "form", id: inquiryId, details, comment, revision } satisfies AgentInquiry };
+    }
     case "faq":
       return { faq: await propertyFaq(db, tenant, property.id) };
     case "save-faq": {

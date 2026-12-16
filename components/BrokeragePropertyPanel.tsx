@@ -22,6 +22,7 @@ import { ReportEditor } from "./ReportEditor";
 import { yen } from "@/lib/brokerage";
 import { BrokerageReportView } from "./BrokerageReportView";
 import { BrokerageFaq } from "./BrokerageFaq";
+import { BrokerageOperations } from "./BrokerageOperations";
 import { BrokerageMediaMetrics } from "./BrokerageMediaMetrics";
 import { brokerageRequest } from "./brokerageClient";
 
@@ -471,6 +472,7 @@ export function BrokeragePropertyPanel({
           </div>
         )}
         {!shared && <BrokerageFaq tenantId={tenantId} propertyId={property.id} />}
+        {!shared && <BrokerageOperations tenantId={tenantId} propertyId={property.id} />}
         <h3 className="flex items-center gap-2 font-bold">
           <BarChart3 className="h-4 w-4 text-teal-700" />
           掲載媒体と反響
