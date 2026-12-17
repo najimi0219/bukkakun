@@ -95,7 +95,10 @@ function MediumLinks({ listing, autoMetrics }: { listing: Listing; autoMetrics?:
       {autoMetrics && (
         <a className="inline-flex items-center gap-1 font-semibold text-teal-800 hover:underline"
           href={autoMetrics} target="_blank" rel="noopener" referrerPolicy="origin">
-          {listing.medium === "homes" ? "物件別反響CSV" : "対象物件の閲覧数"}（自動ログイン）
+          {listing.medium === "suumo" ? "物件別反響グラフ" :
+            listing.medium === "reins" ? "引合情報（物件詳細）" :
+            listing.medium === "kenbiya" || autoMetrics.includes("medium=kenbiya") ? "物件別アクセス・反響" :
+            listing.medium === "homes" ? "物件別反響CSV" : "対象物件の閲覧数"}（自動ログイン）
           <ArrowUpRight className="h-3.5 w-3.5" />
         </a>
       )}
@@ -529,7 +532,7 @@ export function BrokeragePropertyPanel({
                         {autoEdit && (
                           <a className="rounded-md bg-teal-800 px-2 py-1.5 text-white hover:bg-teal-900"
                             href={autoEdit} target="_blank" rel="noopener" referrerPolicy="origin">
-                            自動ログインで編集 ↗
+                            {autoEdit.includes("medium=kenbiya") ? "自動ログインで物件管理" : "自動ログインで編集"} ↗
                           </a>
                         )}
                         {url ? (

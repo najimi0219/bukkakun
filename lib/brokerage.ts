@@ -81,10 +81,18 @@ export function brokeragePortalJump(
   if (tenantId !== "a3485385-a822-4b05-bfa7-887486ecb256" || !listing ||
       !["listed", "configured", "draft"].includes(listing.status)) return null;
   const reference = listing.reference.replace(/-/g, "");
-  if (listing.medium === "homes" ? !/^\d{13}$/.test(reference) :
-      listing.medium === "athome" ? !/^\d{11}$/.test(reference) :
-      listing.medium === "suumo" ? !/^\d{8}$/.test(reference) : true) return null;
-  const params = new URLSearchParams({ tenantId, propertyId, medium: listing.medium, reference, purpose });
+  // Investment HOME'S listings syndicated from Kenbiya share its property ID.
+  let medium = listing.medium;
+  if (medium === "homes" && /^\d{5,10}$/.test(reference) &&
+      listing.listing_url === `https://toushi.homes.co.jp/bukkendetail/index/${reference}/`) {
+    medium = "kenbiya";
+  }
+  if (medium === "homes" ? !/^\d{13}$/.test(reference) :
+      medium === "athome" ? !/^\d{11}$/.test(reference) :
+      medium === "suumo" ? !/^\d{8}$/.test(reference) :
+      medium === "reins" ? !/^\d{12}$/.test(reference) :
+      medium === "kenbiya" ? !/^\d{5,10}$/.test(reference) : true) return null;
+  const params = new URLSearchParams({ tenantId, propertyId, medium, reference, purpose });
   return "http://127.0.0.1:3015/brokerage-portal?" + params.toString();
 }
 export interface DailyReading {

@@ -27,6 +27,15 @@ test("自動ログインのリンクは会社と登録済み媒体の物件番�
   assert.equal(jump(tenant, property, { ...listing, status: "ended" }, "edit"), null);
   assert.equal(jump(tenant, property, { ...listing, medium: "suumo" }, "edit"), null);
   assert.equal(new URL(jump(tenant, property, { ...listing, medium: "suumo", reference: "20313021" }, "edit")).searchParams.get("reference"), "20313021");
+  for (const [medium, reference] of [["reins", "100141692571"], ["kenbiya", "4791669"]]) {
+    const metrics = new URL(jump(tenant, property, { ...listing, medium, reference }, "metrics"));
+    assert.equal(metrics.searchParams.get("medium"), medium);
+    assert.equal(metrics.searchParams.get("reference"), reference);
+    assert.equal(metrics.searchParams.get("purpose"), "metrics");
+  }
+  assert.equal(jump(tenant, property, { ...listing, reference: "4791669" }, "metrics"), null);
+  assert.equal(new URL(jump(tenant, property, { ...listing, reference: "4791669",
+    listing_url: "https://toushi.homes.co.jp/bukkendetail/index/4791669/" }, "metrics")).searchParams.get("medium"), "kenbiya");
 });
 
 test("report dates include the preceding report day in JST", () => {
