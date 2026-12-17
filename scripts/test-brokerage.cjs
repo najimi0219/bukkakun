@@ -13,6 +13,21 @@ const model = new Module(filename, module);
 model._compile(compiled, filename);
 const { importDailyCsv, japanDay, mediumUrl, reportPeriod, summarize } = model.exports;
 
+test("自動ログインのリンクは会社と登録済み媒体の物件番号を指定する", () => {
+  const tenant = "a3485385-a822-4b05-bfa7-887486ecb256";
+  const property = "1f56568b-535a-5dbe-9e00-e0b93985858b";
+  const listing = { medium: "homes", status: "listed", reference: "155472-0000004" };
+  const jump = model.exports.brokeragePortalJump;
+  const url = new URL(jump(tenant, property, listing, "edit"));
+  assert.equal(url.origin, "http://127.0.0.1:3015");
+  assert.equal(url.searchParams.get("reference"), "1554720000004");
+  assert.equal(url.searchParams.get("propertyId"), property);
+  assert.equal(jump("other-company", property, listing, "edit"), null);
+  assert.equal(jump(tenant, property, { ...listing, reference: "bad" }, "edit"), null);
+  assert.equal(jump(tenant, property, { ...listing, status: "ended" }, "edit"), null);
+  assert.equal(jump(tenant, property, { ...listing, medium: "suumo" }, "edit"), null);
+});
+
 test("report dates include the preceding report day in JST", () => {
   assert.equal(japanDay(new Date("2026-12-13T15:00:00Z")), "2026-12-14");
   const period = reportPeriod("2026-12-10", "2026-12-10", "", "2026-12-14");

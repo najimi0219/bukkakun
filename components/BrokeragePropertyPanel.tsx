@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowUpRight, BarChart3, CalendarDays, FileText, Upload } from "lucide-react";
 import {
   csvHeader,
+  brokeragePortalJump,
   japanDay,
   listingStatuses,
   media,
@@ -66,7 +67,7 @@ export function ListingBadge({ listing }: { listing: Listing }) {
   );
 }
 
-function MediumLinks({ listing }: { listing: Listing }) {
+function MediumLinks({ listing, autoMetrics }: { listing: Listing; autoMetrics?: string | null }) {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
       {listing.listing_url && (
@@ -91,7 +92,14 @@ function MediumLinks({ listing }: { listing: Listing }) {
           <ArrowUpRight className="h-3.5 w-3.5" />
         </a>
       )}
-      {!listing.listing_url && !listing.metrics_url && !listing.admin_url && (
+      {autoMetrics && (
+        <a className="inline-flex items-center gap-1 font-semibold text-teal-800 hover:underline"
+          href={autoMetrics} target="_blank" rel="noopener" referrerPolicy="origin">
+          {listing.medium === "homes" ? "物件別反響CSV" : "対象物件の閲覧数"}（自動ログイン）
+          <ArrowUpRight className="h-3.5 w-3.5" />
+        </a>
+      )}
+      {!listing.listing_url && !listing.metrics_url && !listing.admin_url && !autoMetrics && (
         <span className="text-slate-500">リンク未登録</span>
       )}
     </div>
@@ -493,7 +501,9 @@ export function BrokeragePropertyPanel({
               const item = property.listings.find((l) => l.medium === m);
               const active = item?.status === "listed",
                 url = (active && item?.edit_url) || item?.admin_url || portals[m];
-              const action = active ? "物件情報を編集" : "掲載をする";
+              const autoEdit = !shared && brokeragePortalJump(tenantId, property.id, item, "edit");
+              const autoMetrics = !shared ? brokeragePortalJump(tenantId, property.id, item, "metrics") : null;
+              const action = active || item?.status === "configured" || item?.status === "draft" ? "物件情報を編集" : "掲載をする";
               return (
                 <div
                   key={m}
@@ -516,9 +526,15 @@ export function BrokeragePropertyPanel({
                     </span>
                     {!shared && (
                       <div className="ml-auto flex flex-wrap items-center gap-3 text-xs font-semibold">
+                        {autoEdit && (
+                          <a className="rounded-md bg-teal-800 px-2 py-1.5 text-white hover:bg-teal-900"
+                            href={autoEdit} target="_blank" rel="noopener" referrerPolicy="origin">
+                            自動ログインで編集 ↗
+                          </a>
+                        )}
                         {url ? (
                           <a className="text-teal-800 hover:underline" href={url} target="_blank" rel="noopener noreferrer">
-                            {action} ↗
+                            {autoEdit ? "通常リンク" : action} ↗
                           </a>
                         ) : (
                           <button type="button" onClick={() => setMedium(m)}>
@@ -546,7 +562,7 @@ export function BrokeragePropertyPanel({
                       <p className="break-all">
                         {item.checked_on} 確認　{item.reference}
                       </p>
-                      <MediumLinks listing={item} />
+                      <MediumLinks listing={item} autoMetrics={autoMetrics} />
                       {active && !shared && (!item.metrics_url || !item.listing_url) && (
                         <button type="button" className="text-teal-800 underline" onClick={() => setMedium(m)}>
                           {[!item.listing_url ? "公開URL" : "", !item.metrics_url ? "分析URL" : ""]
@@ -583,7 +599,7 @@ export function BrokeragePropertyPanel({
         </div>
         {!shared && (
           <p className="text-xs text-slate-600">
-            個別の入稿・編集URLが未登録のときは媒体の管理入口を開きます。自社HPの入稿先は設定から登録できます。
+            自動ログイン対応の媒体はPC上のProject Studioで対象物件を開きます。通常リンクやその他媒体の個別URLも利用できます。
           </p>
         )}
         <h3 className="flex items-center gap-2 font-bold">

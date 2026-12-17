@@ -70,6 +70,22 @@ export interface BrokerageProperty {
   next_report_on: string | null;
   reported_through: string | null;
 }
+
+/** Local Project Studio handles account-specific navigation on the operator PC. */
+export function brokeragePortalJump(
+  tenantId: string,
+  propertyId: string,
+  listing: Listing | undefined,
+  purpose: "edit" | "metrics",
+) {
+  if (tenantId !== "a3485385-a822-4b05-bfa7-887486ecb256" || !listing ||
+      !["listed", "configured", "draft"].includes(listing.status)) return null;
+  const reference = listing.reference.replace(/-/g, "");
+  if (listing.medium === "homes" ? !/^\d{13}$/.test(reference) :
+      listing.medium === "athome" ? !/^\d{11}$/.test(reference) : true) return null;
+  const params = new URLSearchParams({ tenantId, propertyId, medium: listing.medium, reference, purpose });
+  return "http://127.0.0.1:3015/brokerage-portal?" + params.toString();
+}
 export interface DailyReading {
   day: string;
   counts: Counts;
