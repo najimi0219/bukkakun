@@ -26,6 +26,7 @@ test("自動ログインのリンクは会社と登録済み媒体の物件番�
   assert.equal(jump(tenant, property, { ...listing, reference: "bad" }, "edit"), null);
   assert.equal(jump(tenant, property, { ...listing, status: "ended" }, "edit"), null);
   assert.equal(jump(tenant, property, { ...listing, medium: "suumo" }, "edit"), null);
+  assert.equal(new URL(jump(tenant, property, { ...listing, medium: "suumo", reference: "20313021" }, "edit")).searchParams.get("reference"), "20313021");
 });
 
 test("report dates include the preceding report day in JST", () => {

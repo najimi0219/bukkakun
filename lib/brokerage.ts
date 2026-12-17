@@ -82,7 +82,8 @@ export function brokeragePortalJump(
       !["listed", "configured", "draft"].includes(listing.status)) return null;
   const reference = listing.reference.replace(/-/g, "");
   if (listing.medium === "homes" ? !/^\d{13}$/.test(reference) :
-      listing.medium === "athome" ? !/^\d{11}$/.test(reference) : true) return null;
+      listing.medium === "athome" ? !/^\d{11}$/.test(reference) :
+      listing.medium === "suumo" ? !/^\d{8}$/.test(reference) : true) return null;
   const params = new URLSearchParams({ tenantId, propertyId, medium: listing.medium, reference, purpose });
   return "http://127.0.0.1:3015/brokerage-portal?" + params.toString();
 }
