@@ -26,6 +26,7 @@ import { BrokerageFaq } from "./BrokerageFaq";
 import { BrokerageOperations } from "./BrokerageOperations";
 import { BrokerageMediaMetrics } from "./BrokerageMediaMetrics";
 import { brokerageRequest } from "./brokerageClient";
+import { collectLocalMetrics } from "@/lib/brokerageMetricBridge";
 
 type HistoryItem = Pick<BrokerageReport, "id" | "period_start" | "period_end" | "delivered_on">;
 const mediums: Medium[] = [
@@ -423,8 +424,10 @@ export function BrokeragePropertyPanel({
       async () => {
         if (last !== (property.last_report_on || "") || next !== (property.next_report_on || ""))
           throw new Error("変更した報告日を先に保存してください");
+        const localMetrics = await collectLocalMetrics(tenantId, property, start);
         const result = await request<{ report: BrokerageReport }>(metricsOnly ? "preview-metrics" : "create-report", {
           start,
+          localMetrics,
         });
         if (metricsOnly) {
           setReport(null);

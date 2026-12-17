@@ -134,7 +134,7 @@ export async function downloadReport(report: BrokerageReport) {
       await img.decode();
       const scale = Math.min(720 / img.width, 410 / img.height);
       space(img.height * scale + 46);
-      paragraph(title + "　反響画面", 14, green, true);
+      paragraph(title + "　反響画面" + (row.screenshotFrom && row.screenshotTo ? `　${row.screenshotFrom} ～ ${row.screenshotTo}` : ""), 14, green, true);
       g.drawImage(img, 60, y, img.width * scale, img.height * scale);
       y += img.height * scale + 12;
     } else if (row.days.length > 1 && row.summaries.length) {

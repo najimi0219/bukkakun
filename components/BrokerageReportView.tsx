@@ -136,7 +136,7 @@ function SeriesCard({ series, length }: { series: ReportSeries; length: number }
             ` · 最終取得 ${new Date(series.observedAt).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", dateStyle: "medium", timeStyle: "short" })}`}
         </p>
       )}
-      {series.screenshot && <img className="mt-3 max-h-96 object-contain" src={series.screenshot} alt="媒体の反響グラフ" />}
+      {series.screenshot && <figure className="mt-3"><img className="max-h-96 object-contain" src={series.screenshot} alt="媒体の反響グラフ" />{series.screenshotFrom && series.screenshotTo && <figcaption className="text-xs text-slate-600">グラフの対象期間 {series.screenshotFrom} ～ {series.screenshotTo}</figcaption>}</figure>}
       <MetricGraph series={series} />
     </section>
   );

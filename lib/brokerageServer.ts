@@ -373,9 +373,36 @@ async function readListing(
   property: string,
   listing: Listing,
   period: ReturnType<typeof reportPeriod>,
+  local?: Row,
 ) {
-  const graph: { image?: string } = {};
-  const refresh = await refreshListing(db, tenant, property, listing, period, graph);
+  const graph: { image?: string; from?: string; to?: string } = {};
+  let refresh: ReportSeries["refresh"];
+  if (local) {
+    refresh = "取得失敗";
+    if (local.status === "取得済み") {
+      try {
+        if (!Array.isArray(local.days) || local.days.length > 732) throw new Error();
+        const days = new Set<string>();
+        const entries = (local.days as Row[]).map(row => {
+          if (!validDay(row.day) || row.day < period.previousStart || row.day > period.end || days.has(row.day)) throw new Error();
+          days.add(row.day);
+          return { day: row.day, counts: normalizeCounts(row.counts) };
+        });
+        await recordDaily(db, tenant, property, listing, entries, media[listing.medium].name + " 効果測定画面", new Date().toISOString());
+        refresh = "取得済み";
+        const image = local.screenshot as Row | undefined;
+        if (image && validDay(image.from) && validDay(image.to) && image.from >= period.start && image.to <= period.end && image.from <= image.to) {
+          graph.image = screenshot(image.image);
+          graph.from = image.from;
+          graph.to = image.to;
+        }
+      } catch {
+        graph.image = undefined;
+      }
+    }
+  } else {
+    refresh = await refreshListing(db, tenant, property, listing, period, graph);
+  }
   const rows = listing.reference
     ? await pages<{ day: string; metric: Metric; value: number; source: string; observed_at: string }>((from, to) =>
         db
@@ -404,6 +431,8 @@ async function readListing(
     ...summarize(listing.medium, [...byDay.values()], period, listing, refresh),
     reference: listing.reference,
     screenshot: graph.image,
+    screenshotFrom: graph.image ? graph.from : undefined,
+    screenshotTo: graph.image ? graph.to : undefined,
   };
 }
 
@@ -622,7 +651,7 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
         pdfAt: body.pdf ? new Date().toISOString() : undefined,
         series: draft.snapshot.series.map((row) =>
           row.medium !== "bukkenlink" && changes[row.medium] !== undefined
-            ? { ...row, screenshot: changes[row.medium] ?? undefined }
+            ? { ...row, screenshot: changes[row.medium] ?? undefined, screenshotFrom: changes[row.medium] === row.screenshot ? row.screenshotFrom : undefined, screenshotTo: changes[row.medium] === row.screenshot ? row.screenshotTo : undefined }
             : row,
         ),
       };
@@ -644,10 +673,21 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
     case "preview-metrics":
     case "create-report": {
       const period = reportPeriod(property.last_report_on, property.reported_through, body.start, today);
+      const local = new Map<string, Row>();
+      if (body.localMetrics !== undefined) {
+        if (!Array.isArray(body.localMetrics) || body.localMetrics.length > 5) throw new BrokerageError("媒体の係数を確認してください");
+        for (const row of body.localMetrics as Row[]) {
+          if (tenant !== "a3485385-a822-4b05-bfa7-887486ecb256" || !row || !isMedium(row.medium) ||
+            !["homes", "suumo", "athome", "reins", "kenbiya"].includes(row.medium) || local.has(row.medium) ||
+            !property.listings.some(listing => listing.medium === row.medium && listing.reference === row.reference && ["listed", "configured"].includes(listing.status)) ||
+            !["取得済み", "取得失敗"].includes(String(row.status))) throw new BrokerageError("対象物件の媒体・物件番号を確認してください");
+          local.set(row.medium, row);
+        }
+      }
       const [owner, internal, ...series] = await Promise.all([
         company(db, tenant),
         internalReadings(db, tenant, property, period),
-        ...property.listings.map((listing) => readListing(db, tenant, property.id, listing, period)),
+        ...property.listings.map((listing) => readListing(db, tenant, property.id, listing, period, local.get(listing.medium))),
       ]);
       const latest = checked(
         await db

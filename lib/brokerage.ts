@@ -26,6 +26,8 @@ export const metricNames = {
   favorites: "お気に入り",
   viewings: "内見依頼",
   offers: "買付",
+  documentViews: "図面引合",
+  adClicks: "特別広告クリック",
 } as const;
 export type Medium = keyof typeof media;
 export type Metric = keyof typeof metricNames;
@@ -115,6 +117,8 @@ export interface ReportSeries {
   refresh: "取得済み" | "接続なし" | "取得失敗" | null;
   analysis: string[];
   screenshot?: string;
+  screenshotFrom?: string;
+  screenshotTo?: string;
 }
 export interface BrokerageReport {
   id: string;
@@ -329,7 +333,7 @@ function readCsv(text: string): string[][] {
   return rows;
 }
 
-export const csvHeader = "日付,物件ID,一覧表示,詳細閲覧,反響,お気に入り,内見依頼,買付";
+export const csvHeader = "日付,物件ID,一覧表示,詳細閲覧,反響,お気に入り,内見依頼,買付,図面引合,特別広告クリック";
 const metrics = Object.keys(metricNames) as Metric[];
 
 export function importDailyCsv(input: unknown, reference: string, today: string) {
