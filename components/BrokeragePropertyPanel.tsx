@@ -99,7 +99,7 @@ function MediumLinks({ listing, autoMetrics }: { listing: Listing; autoMetrics?:
           {listing.medium === "suumo" ? "物件別反響グラフ" :
             listing.medium === "reins" ? "引合情報（物件詳細）" :
             listing.medium === "kenbiya" || autoMetrics.includes("medium=kenbiya") ? "物件別アクセス・反響" :
-            listing.medium === "homes" ? "物件別反響CSV" : "対象物件の閲覧数"}（自動ログイン）
+            listing.medium === "homes" ? "物件別日別閲覧履歴" : "物件別アクセス・反響レポート"}（自動ログイン）
           <ArrowUpRight className="h-3.5 w-3.5" />
         </a>
       )}
@@ -417,6 +417,7 @@ export function BrokeragePropertyPanel({
     }, "保存しました");
   const notes = { property, busy, save };
   const [dirty, setDirty] = useState(false);
+  const [collecting, setCollecting] = useState(false);
   const [preview, setPreview] = useState<BrokerageReport | null>(null);
   async function generate(metricsOnly: boolean) {
     if (dirty) return setMessage({ error: "編集中の下書きを先に保存してください", status: "" });
@@ -424,7 +425,10 @@ export function BrokeragePropertyPanel({
       async () => {
         if (last !== (property.last_report_on || "") || next !== (property.next_report_on || ""))
           throw new Error("変更した報告日を先に保存してください");
-        const localMetrics = await collectLocalMetrics(tenantId, property, start);
+        setCollecting(true);
+        let localMetrics: Awaited<ReturnType<typeof collectLocalMetrics>>;
+        try { localMetrics = await collectLocalMetrics(tenantId, property, start); }
+        finally { setCollecting(false); }
         const result = await request<{ report: BrokerageReport }>(metricsOnly ? "preview-metrics" : "create-report", {
           start,
           localMetrics,
@@ -732,7 +736,7 @@ export function BrokeragePropertyPanel({
         className="brokerage-print-hide fixed bottom-3 left-1/2 z-10 w-max max-w-[90vw] -translate-x-1/2 pointer-events-none shadow-md"
         aria-live="polite"
       >
-        {busy && <p className="rounded-lg bg-white p-3 text-sm text-slate-600">処理しています…</p>}
+        {busy && <p className="rounded-lg bg-white p-3 text-sm text-slate-600">{collecting ? "媒体から係数を取得しています…" : "処理しています…"}</p>}
         {message.error && (
           <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">
             {message.error}
