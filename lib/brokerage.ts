@@ -92,7 +92,9 @@ export function brokeragePortalJump(
       medium === "suumo" ? !/^\d{8}$/.test(reference) :
       medium === "reins" ? !/^\d{12}$/.test(reference) :
       medium === "kenbiya" ? !/^\d{5,10}$/.test(reference) : true) return null;
-  const params = new URLSearchParams({ tenantId, propertyId, medium, reference, purpose });
+  const portalPurpose = medium === "kenbiya" && listing.medium === "homes" && purpose === "metrics"
+    ? "investmentMetrics" : purpose;
+  const params = new URLSearchParams({ tenantId, propertyId, medium, reference, purpose: portalPurpose });
   return "http://127.0.0.1:3015/brokerage-portal?" + params.toString();
 }
 export interface DailyReading {

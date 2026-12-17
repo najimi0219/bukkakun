@@ -34,8 +34,10 @@ test("自動ログインのリンクは会社と登録済み媒体の物件番�
     assert.equal(metrics.searchParams.get("purpose"), "metrics");
   }
   assert.equal(jump(tenant, property, { ...listing, reference: "4791669" }, "metrics"), null);
-  assert.equal(new URL(jump(tenant, property, { ...listing, reference: "4791669",
-    listing_url: "https://toushi.homes.co.jp/bukkendetail/index/4791669/" }, "metrics")).searchParams.get("medium"), "kenbiya");
+  const investment = new URL(jump(tenant, property, { ...listing, reference: "4791669",
+    listing_url: "https://toushi.homes.co.jp/bukkendetail/index/4791669/" }, "metrics"));
+  assert.equal(investment.searchParams.get("medium"), "kenbiya");
+  assert.equal(investment.searchParams.get("purpose"), "investmentMetrics");
 });
 
 test("report dates include the preceding report day in JST", () => {

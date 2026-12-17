@@ -532,7 +532,7 @@ export function BrokeragePropertyPanel({
                         {autoEdit && (
                           <a className="rounded-md bg-teal-800 px-2 py-1.5 text-white hover:bg-teal-900"
                             href={autoEdit} target="_blank" rel="noopener" referrerPolicy="origin">
-                            {autoEdit.includes("medium=kenbiya") ? "自動ログインで物件管理" : "自動ログインで編集"} ↗
+                            自動ログインで編集 ↗
                           </a>
                         )}
                         {url ? (
