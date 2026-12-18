@@ -11,3 +11,7 @@ export async function brokerageRequest<T>(action: string, input: Record<string, 
   if (!response.ok) throw new BrokerageRequestError(body?.error || "BukkenLinkに接続できませんでした", response.status);
   return body as T;
 }
+
+export function brokerageBridgeGrant(tenantId: string, scope: "portal" | "metrics", nonce: string) {
+  return brokerageRequest<{ grant: string }>("bridge-grant", { tenantId, scope, nonce }).then(result => result.grant);
+}

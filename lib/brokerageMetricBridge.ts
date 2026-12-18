@@ -1,4 +1,5 @@
 import { reportPeriod, japanDay, type BrokerageProperty, type Listing } from "./brokerage";
+import { brokerageBridgeGrant } from "@/components/brokerageClient";
 
 const tenant = "a3485385-a822-4b05-bfa7-887486ecb256";
 const origin = "http://127.0.0.1:3015";
@@ -33,7 +34,12 @@ export function collectLocalMetrics(tenantId: string, property: BrokeragePropert
       if (!ready && event.data.type === "bukkenlink-metrics-ready") {
         ready = true; clearTimeout(timer);
         timer = setTimeout(finish, 11 * 60 * 1000);
-        popup.postMessage({ type: "bukkenlink-metrics-start", nonce, input: { tenantId, propertyId: property.id, from: period.previousStart, reportFrom: period.start, to: period.end, listings } }, origin);
+        void brokerageBridgeGrant(tenantId, "metrics", nonce).then(grant => {
+          popup.postMessage({ type: "bukkenlink-metrics-start", nonce, grant, input: { tenantId, propertyId: property.id, from: period.previousStart, reportFrom: period.start, to: period.end, listings } }, origin);
+        }).catch(() => {
+          popup.postMessage({ type: "bukkenlink-metrics-auth-error", nonce }, origin);
+          finish();
+        });
       }
       if (ready && ["bukkenlink-metrics-progress", "bukkenlink-metrics-result"].includes(event.data.type) && Array.isArray(event.data.results)) {
         const received = event.data.results as LocalMetricAttempt[];

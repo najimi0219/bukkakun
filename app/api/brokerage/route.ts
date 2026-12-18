@@ -78,6 +78,21 @@ export async function POST(request: NextRequest) {
       return response;
     }
     if (!withinSession(request, key)) throw new BrokerageError("運営用アクセスキーで開いてください", 401);
+    if (action === "bridge-grant") {
+      const scope = body.scope;
+      const nonce = body.nonce;
+      const bridgeKey = process.env.BUKKENLINK_BRIDGE_KEY;
+      if (body.tenantId !== "a3485385-a822-4b05-bfa7-887486ecb256" ||
+          (scope !== "portal" && scope !== "metrics") ||
+          typeof nonce !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(nonce)) {
+        throw new BrokerageError("会社と連携対象を確認してください", 400);
+      }
+      if (!bridgeKey || !/^[a-f0-9]{64}$/i.test(bridgeKey)) throw new BrokerageError("PC連携認証が未設定です", 503);
+      const expires = Date.now() + 60_000;
+      const proof = createHmac("sha256", bridgeKey)
+        .update(`bukkenlink-bridge:v1:grant:${scope}:${nonce}:${expires}`).digest("base64url");
+      return json({ grant: `${expires}.${proof}` });
+    }
     const db = brokerageDb();
     if (action === "companies") return json({ companies: await companies(db) });
     const tenant = id(body.tenantId);

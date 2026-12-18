@@ -25,7 +25,7 @@ import { BrokerageReportView } from "./BrokerageReportView";
 import { BrokerageFaq } from "./BrokerageFaq";
 import { BrokerageOperations } from "./BrokerageOperations";
 import { BrokerageMediaMetrics } from "./BrokerageMediaMetrics";
-import { brokerageRequest } from "./brokerageClient";
+import { brokerageBridgeGrant, brokerageRequest } from "./brokerageClient";
 import { collectLocalMetrics } from "@/lib/brokerageMetricBridge";
 
 type HistoryItem = Pick<BrokerageReport, "id" | "period_start" | "period_end" | "delivered_on">;
@@ -87,8 +87,16 @@ function PortalActions({ edit, metrics }: { edit: string; metrics: string }) {
       if (event.source !== popup || event.origin !== target.origin ||
           event.data?.type !== "brokerage-portal-ready" || event.data.nonce !== nonce) return;
       cleanup();
-      setNotice("");
-      popup.postMessage({ type: "brokerage-portal-open", nonce }, target.origin);
+      setNotice("運営者認証を連携中…");
+      void brokerageBridgeGrant(target.searchParams.get("tenantId") || "", "portal", nonce)
+        .then(grant => {
+          popup.postMessage({ type: "brokerage-portal-open", nonce, grant }, target.origin);
+          setNotice("");
+        })
+        .catch(error => {
+          setNotice(error instanceof Error ? error.message : "連携認証に失敗しました。");
+          popup.postMessage({ type: "brokerage-portal-error", nonce }, target.origin);
+        });
     };
     const timer = setTimeout(() => {
       cleanup();
