@@ -81,7 +81,7 @@ export async function POST(request: NextRequest) {
     if (action === "bridge-grant") {
       const scope = body.scope;
       const nonce = body.nonce;
-      const bridgeKey = process.env.BUKKENLINK_BRIDGE_KEY;
+      const bridgeKey = process.env.BUKKENLINK_BRIDGE_KEY?.trim();
       if (body.tenantId !== "a3485385-a822-4b05-bfa7-887486ecb256" ||
           (scope !== "portal" && scope !== "metrics") ||
           typeof nonce !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(nonce)) {
