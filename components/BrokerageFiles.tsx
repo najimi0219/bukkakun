@@ -139,7 +139,8 @@ export function Flyer({ scope, file, large = false }: { scope: Scope; file?: Mat
             <FileImage className="h-6 w-6 shrink-0" />}
           <span className="min-w-0">
             <span className="flex items-center gap-1 font-semibold">
-              {file.name.startsWith("REINS原図_") ? "レインズ原図を開く" : "図面を開く"} <ExternalLink className="h-4 w-4" />
+              {file.name.startsWith("REINS原図_") ? "レインズ原図を開く" :
+                file.name.startsWith("REINS物件概要書_") ? "レインズ物件概要書を開く" : "資料を開く"} <ExternalLink className="h-4 w-4" />
             </span>
             <span className="mt-1 block break-all text-xs text-slate-500">{file.name}</span>
           </span>

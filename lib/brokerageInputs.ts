@@ -80,12 +80,22 @@ export function workspacePatch(body: Row, today: string) {
         const drawingId = item.drawingId ? string(item.drawingId, 36) : "";
         if (drawingId && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(drawingId)) fail("図面の指定を確認してください");
         const unavailable = item.drawingUnavailable;
+        const lastActiveOn = date(item.lastActiveOn ?? "");
+        const soldCheckedOn = date(item.soldCheckedOn ?? "");
+        if (lastActiveOn > today || soldCheckedOn > today || (lastActiveOn && soldCheckedOn && lastActiveOn > soldCheckedOn)) {
+          fail("成約の確認日を確認してください");
+        }
+        const soldBasis = item.soldBasis;
+        if (soldBasis != null && soldBasis !== "reins_missing" && soldBasis !== "confirmed") fail("成約の確認方法を確認してください");
         return {
           id,
           name: string(item.name, 120),
           price: item.price === null ? null : price(item.price),
           status,
           note: string(item.note, 300, true),
+          ...(status === "sold" && lastActiveOn ? { lastActiveOn } : {}),
+          ...(status === "sold" && soldCheckedOn ? { soldCheckedOn } : {}),
+          ...(status === "sold" && soldBasis ? { soldBasis } : {}),
           ...(drawingId
             ? { drawingId, ...(item.drawingPrice != null ? { drawingPrice: price(item.drawingPrice) } : {}) }
             : unavailable === "missing" || unavailable === "request" || unavailable === "notFound"

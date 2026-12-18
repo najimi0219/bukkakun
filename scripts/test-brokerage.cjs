@@ -19,6 +19,9 @@ test("競合の原図は物件番号を照合し、資料と確認結果を売�
   const id = "reins-100000000012";
   assert.equal(rivalDrawing(file, id), true);
   assert.equal(rivalDrawing(file, "reins-100000000013"), false);
+  const overview = { ...file, name: "REINS物件概要書_100000000012_例.pdf" };
+  assert.equal(rivalDrawing(overview, id), true);
+  assert.equal(rivalDrawing(overview, "reins-100000000013"), false);
   assert.equal(rivalDrawing({ ...file, category: "contract" }, id), false);
   assert.equal(rivalDrawing({ ...file, link: "https://example.com" }, id), false);
   assert.equal(rivalDrawing({ ...file, extension: "zip" }, id), false);
@@ -26,6 +29,26 @@ test("競合の原図は物件番号を照合し、資料と確認結果を売�
   const row = { ...basic, drawingId: "internal", drawingPrice: 11000000, drawingUnavailable: "missing" };
   assert.deepEqual(reportCompetition({ checked: "2026-12-18", items: [row] }).items, [basic]);
   assert.equal(row.drawingId, "internal");
+});
+
+test("成約欄に確認日の範囲を残し、検索結果による成約推定を報告書にも反映する", () => {
+  const { reportCompetition, competitionLines, draftComment } = model.exports;
+  const sold = {
+    id: "reins-100000000012", name: "競合A", status: "sold", price: 10000000, note: "",
+    lastActiveOn: "2026-12-16", soldCheckedOn: "2026-12-18", soldBasis: "reins_missing",
+    drawingId: "private-file",
+  };
+  const current = { checked: "2026-12-18", items: [sold] };
+  const report = reportCompetition(current);
+  assert.equal(report.items[0].soldCheckedOn, "2026-12-18");
+  assert.equal(report.items[0].drawingId, undefined);
+  const line = competitionLines(report)[0];
+  assert.match(line, /成約（推定）.*2026-12-16.*2026-12-18/);
+  const previous = { checked: "2026-12-16", items: [{ ...sold, status: "active" }] };
+  const text = draftComment([], current, previous, 12000000, "2026-12-15");
+  assert.match(text, /販売中は0件/);
+  assert.match(text, /成約した可能性が高い/);
+  assert.doesNotMatch(text, /成約を確認しました/);
 });
 
 test("自動ログインのリンクは会社と登録済み媒体の物件番号を指定する", () => {

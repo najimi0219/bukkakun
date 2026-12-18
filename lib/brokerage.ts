@@ -484,17 +484,33 @@ export type Rival = {
   drawingId?: string;
   drawingPrice?: number;
   drawingUnavailable?: "missing" | "request" | "notFound";
+  lastActiveOn?: string;
+  soldCheckedOn?: string;
+  soldBasis?: "reins_missing" | "confirmed";
 };
 export type Competition = { checked: string; items: Rival[] };
 export function rivalDrawing(file: Material, rivalId: string) {
   if (file.category !== "competitor" || file.link || !/^(pdf|png|jpe?g|webp)$/.test(file.extension || "")) return false;
-  const number = file.name.match(/^REINS原図_(\d{12})_/)?.[1];
+  const number = file.name.match(/^REINS(?:原図|物件概要書)_(\d{12})_/)?.[1];
   return !number || rivalId === "reins-" + number;
+}
+export function rivalStatusLabel(rival: Rival) {
+  return rival.status === "sold" && rival.soldBasis === "reins_missing"
+    ? "成約（推定）"
+    : competitorStatuses[rival.status];
 }
 /** Never embed internal documents or retrieval status in the seller's report. */
 export function reportCompetition(value?: Competition): Competition | undefined {
   if (!value) return undefined;
-  return { checked: value.checked, items: value.items.map(({ id, name, price, status, note }) => ({ id, name, price, status, note })) };
+  return {
+    checked: value.checked,
+    items: value.items.map(({ id, name, price, status, note, lastActiveOn, soldCheckedOn, soldBasis }) => ({
+      id, name, price, status, note,
+      ...(status === "sold" && lastActiveOn ? { lastActiveOn } : {}),
+      ...(status === "sold" && soldCheckedOn ? { soldCheckedOn } : {}),
+      ...(status === "sold" && soldBasis ? { soldBasis } : {}),
+    })),
+  };
 }
 export type Activity = {
   comment: string;
@@ -551,10 +567,13 @@ export function draftComment(
     const before = compare?.items.find((r) => r.id === item.id);
     if (before?.status === item.status) continue;
     const name = item.name + (item.price ? "（募集価格 " + yen(item.price) + "）" : "");
-    if (item.status === "sold")
+    if (item.status === "sold" && (!item.soldCheckedOn || item.soldCheckedOn >= start))
       lines.push(
         name +
-          "は成約を確認しました。" +
+          (item.soldBasis === "reins_missing"
+            ? "はレインズの検索結果から成約した可能性が高いと判断しました。"
+            : "は成約を確認しました。") +
+          (item.soldCheckedOn ? "確認日 " + item.soldCheckedOn + "。" : "") +
           (item.price && item.price < price
             ? "当物件より募集価格が低く、価格差が購入の後押しになった可能性があります。"
             : ""),
@@ -578,7 +597,12 @@ export function draftComment(
 export function competitionLines(input: Competition) {
   return input.items.length
     ? input.items.map((r) =>
-        [r.name, r.price ? yen(r.price) : "募集価格未確認", competitorStatuses[r.status], r.note].filter(Boolean).join("　"),
+        [
+          r.name, r.price ? yen(r.price) : "募集価格未確認", rivalStatusLabel(r),
+          r.status === "sold" && r.lastActiveOn ? "最終販売確認 " + r.lastActiveOn : "",
+          r.status === "sold" && r.soldCheckedOn ? "成約確認日 " + r.soldCheckedOn : "",
+          r.note,
+        ].filter(Boolean).join("　"),
       )
     : ["確認範囲で競合物件はありません。"];
 }
