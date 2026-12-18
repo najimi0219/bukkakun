@@ -12,6 +12,8 @@ import {
   normalizeCounts,
   normalizeListing,
   reportPeriod,
+  reportCompetition,
+  rivalDrawing,
   shiftDay,
   summarize,
   validDay,
@@ -581,6 +583,16 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
       return { reports: await recentMetricReports(db, tenant, property.id) };
     case "workspace": {
       const patch = workspacePatch(body, today);
+      const linked = (patch.competition?.items ?? []).flatMap(r =>
+        "drawingId" in r ? [{ id: r.id, drawingId: id(r.drawingId) }] : []);
+      if (linked.length) {
+        const files = checked(await db.from("brokerage_files").select("id,name,category,extension,link")
+          .eq("tenant_id", tenant).eq("property_id", property.id).eq("category", "competitor")
+          .in("id", linked.map(r => r.drawingId))) as Material[];
+        if (linked.some(r => !files.some(f => f.id === r.drawingId && rivalDrawing(f, r.id)))) {
+          throw new BrokerageError("この物件の競合物件資料から対応する図面を選んでください");
+        }
+      }
       checked(
         await db.rpc("brokerage_update_workspace", {
           target_tenant: tenant,
@@ -701,7 +713,7 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
           .maybeSingle(),
       )?.snapshot as BrokerageReport["snapshot"] | undefined;
       const snapshot: BrokerageReport["snapshot"] = {
-        competition: property.competition,
+        competition: reportCompetition(property.competition),
         price: property.price,
         activity: {
           ...blankActivity,
@@ -807,14 +819,14 @@ async function materialAction(db: DB, tenant: string, property: string, body: Ro
     const path = prefix + file.id + "." + file.extension;
     if (body.action === "material-remove") {
       if (file.extension) {
-        const removed = await bucket.remove(file.category === "flyer" ? [path, path + ".thumb.jpg"] : [path]);
+        const removed = await bucket.remove(["flyer", "competitor"].includes(file.category) ? [path, path + ".thumb.jpg"] : [path]);
         if (removed.error) throw new BrokerageError("ファイルを削除できませんでした");
       }
       checked(await files().delete().eq("tenant_id", tenant).eq("property_id", property).eq("id", file.id));
       return {};
     }
     if (!file.extension) throw new BrokerageError("ファイルがありません");
-    const url = await bucket.createSignedUrl(body.thumb && file.category === "flyer" ? path + ".thumb.jpg" : path, 180);
+    const url = await bucket.createSignedUrl(body.thumb && ["flyer", "competitor"].includes(file.category) ? path + ".thumb.jpg" : path, 180);
     if (!url.data) throw new BrokerageError("資料を開けませんでした");
     return { url: url.data.signedUrl };
   }
@@ -822,7 +834,8 @@ async function materialAction(db: DB, tenant: string, property: string, body: Ro
   const fileId = body.action === "material-finish" ? id(body.fileId) : randomUUID();
   if (input.extension) {
     const path = prefix + fileId + "." + input.extension;
-    const paths = input.category === "flyer" ? [path, path + ".thumb.jpg"] : [path];
+    const preview = input.category === "flyer" || (input.category === "competitor" && body.preview === true && /^(pdf|png|jpe?g|webp)$/.test(input.extension));
+    const paths = preview ? [path, path + ".thumb.jpg"] : [path];
     if (body.action === "material-start") {
       const urls = await Promise.all(
         paths.map(async (p) => {

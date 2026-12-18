@@ -481,8 +481,21 @@ export type Rival = {
   price: number | null;
   status: keyof typeof competitorStatuses;
   note: string;
+  drawingId?: string;
+  drawingPrice?: number;
+  drawingUnavailable?: "missing" | "request" | "notFound";
 };
 export type Competition = { checked: string; items: Rival[] };
+export function rivalDrawing(file: Material, rivalId: string) {
+  if (file.category !== "competitor" || file.link || !/^(pdf|png|jpe?g|webp)$/.test(file.extension || "")) return false;
+  const number = file.name.match(/^REINS原図_(\d{12})_/)?.[1];
+  return !number || rivalId === "reins-" + number;
+}
+/** Never embed internal documents or retrieval status in the seller's report. */
+export function reportCompetition(value?: Competition): Competition | undefined {
+  if (!value) return undefined;
+  return { checked: value.checked, items: value.items.map(({ id, name, price, status, note }) => ({ id, name, price, status, note })) };
+}
 export type Activity = {
   comment: string;
   calls: number | null;

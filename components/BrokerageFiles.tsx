@@ -54,15 +54,16 @@ export async function graphImage(file: File) {
 async function upload(scope: Scope, category: Material["category"], file: File) {
   if (file.size > 52428800 || !file.size) throw new Error("ファイルは1件50MB以内です");
   const files: Blob[] = [file];
-  if (category === "flyer") {
-    const canvas = await raster(file, 1050);
+  const preview = category === "competitor" && /\.(pdf|png|jpe?g|webp)$/i.test(file.name);
+  if (category === "flyer" || preview) {
+    const canvas = await raster(file, preview ? 560 : 1050);
     files.push(
       await new Promise<Blob>((resolve, reject) =>
         canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("図面を読み取れません"))), "image/jpeg", 0.85),
       ),
     );
   }
-  const input = { ...scope, category, name: file.name };
+  const input = { ...scope, category, name: file.name, preview };
   const { fileId, urls } = await brokerageRequest<{ fileId: string; urls: string[] }>("material-start", input);
   for (const [i, url] of urls.entries()) {
     const data = new FormData();
@@ -100,11 +101,13 @@ async function openFile(scope: Scope, id: string, onError: (e: string) => void) 
 export function Flyer({ scope, file, large = false }: { scope: Scope; file?: Material; large?: boolean }) {
   const [src, setSrc] = useState(""),
     [error, setError] = useState("");
+  const [openError, setOpenError] = useState("");
   const { propertyId, tenantId } = scope;
   useEffect(() => {
     let active = true;
     setSrc("");
     setError("");
+    setOpenError("");
     if (file)
       void fileUrl({ propertyId, tenantId }, file.id, true)
         .then((url) => {
@@ -125,6 +128,24 @@ export function Flyer({ scope, file, large = false }: { scope: Scope; file?: Mat
       <div className={classes}>
         <FileImage className="h-6 w-6" />
         図面未登録
+      </div>
+    );
+  if (file.category === "competitor")
+    return (
+      <div className="min-w-0">
+        <button type="button" onClick={() => { setOpenError(""); void openFile(scope, file.id, setOpenError); }}
+          className="flex max-w-full items-center gap-3 rounded-lg border border-teal-200 bg-white p-2 text-left text-sm text-teal-900 hover:border-teal-700">
+          {src ? <img src={src} onError={() => setSrc("")} alt="" className="h-20 w-28 shrink-0 rounded object-contain" /> :
+            <FileImage className="h-6 w-6 shrink-0" />}
+          <span className="min-w-0">
+            <span className="flex items-center gap-1 font-semibold">
+              {file.name.startsWith("REINS原図_") ? "レインズ原図を開く" : "図面を開く"} <ExternalLink className="h-4 w-4" />
+            </span>
+            <span className="mt-1 block break-all text-xs text-slate-500">{file.name}</span>
+          </span>
+        </button>
+        {error && !src && <span className="text-xs text-slate-500">プレビューなし</span>}
+        {openError && <span role="alert" className="text-xs text-red-700">{openError}</span>}
       </div>
     );
   return (

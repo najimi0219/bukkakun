@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
-import { type BrokerageProperty, type Rival, type Task, mandates, japanDay, competitorStatuses, yen } from "@/lib/brokerage";
+import { type BrokerageProperty, type Rival, type Task, mandates, japanDay, competitorStatuses, rivalDrawing, yen } from "@/lib/brokerage";
+import { Flyer } from "./BrokerageFiles";
 type Props = { property: BrokerageProperty; busy: boolean; save: (patch: Record<string, unknown>) => Promise<boolean> };
 export function Mandate({ property: p, busy, save }: Props) {
   return (
@@ -44,9 +45,10 @@ export function Mandate({ property: p, busy, save }: Props) {
     </div>
   );
 }
-export function CompetitionEditor({ property: p, busy, save }: Props) {
+export function CompetitionEditor({ property: p, busy, save, tenantId }: Props & { tenantId: string }) {
   const [items, setItems] = useState<Rival[]>(p.competition?.items ?? []);
   const [checked, setChecked] = useState(p.competition?.checked || "");
+  const files = p.files ?? [];
   function change(i: number, patch: Partial<Rival>) {
     setItems(items.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   }
@@ -73,7 +75,7 @@ export function CompetitionEditor({ property: p, busy, save }: Props) {
         </label>
       </div>
       <p className="text-xs leading-relaxed text-slate-600">
-        報告書に載せる情報を入力してください。前回の報告と比較するには同じ行で状況を変更します。競合がない場合は確認日だけを保存できます。
+        図面は運営者専用です。報告書には物件名、価格、販売状況、補足だけが載ります。図面を追加するには上の「競合物件資料」に登録し、該当する行で選択して保存してください。
       </p>
       {items.map((r, i) => (
         <div
@@ -127,6 +129,28 @@ export function CompetitionEditor({ property: p, busy, save }: Props) {
           <button type="button" className="btn-ghost mb-1" onClick={() => setItems(items.filter((x) => x.id !== r.id))}>
             行を除く
           </button>
+          <div className="col-span-full flex min-w-0 flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-2">
+            <div className="min-w-0">
+              {/^reins-\d{12}$/.test(r.id) && <div className="mb-1 text-xs tabular-nums text-slate-600">REINS {r.id.slice(6)}</div>}
+              {r.drawingId && files.some(f => f.id === r.drawingId && rivalDrawing(f, r.id)) ?
+                <Flyer scope={{ tenantId, propertyId: p.id }} file={files.find(f => f.id === r.drawingId)} /> :
+                <p className="text-xs text-slate-500">{r.drawingId ? "添付ファイルがありません。図面を選び直してください。" :
+                  r.drawingUnavailable === "missing" ? "レインズに図面登録なし" :
+                  r.drawingUnavailable === "notFound" ? "レインズで物件番号の一致なし（掲載状況は要確認）" :
+                  r.drawingUnavailable === "request" ? "資料請求案内のみ（原図なし）" : "図面未添付"}</p>}
+              {r.drawingId && r.drawingPrice && r.drawingPrice !== r.price && (
+                <p className="mt-1 text-xs font-semibold text-amber-800">原図は{yen(r.drawingPrice)}です。登録中の募集価格と異なります。</p>
+              )}
+            </div>
+            <label className="max-w-full text-xs text-slate-600">
+              添付する図面
+              <select className="input mt-1 block w-64 max-w-full text-xs" value={r.drawingId || ""}
+                onChange={e => change(i, { drawingId: e.target.value || undefined, drawingPrice: undefined })}>
+                <option value="">添付なし</option>
+                {files.filter(f => rivalDrawing(f, r.id)).map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+              </select>
+            </label>
+          </div>
         </div>
       ))}
       <div className="flex flex-wrap gap-2">

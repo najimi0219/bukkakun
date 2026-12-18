@@ -747,7 +747,7 @@ export function BrokeragePropertyPanel({
               <Materials key={c} scope={scope} files={property.files || []} category={c} refresh={onRefresh} />
             ))}
           </div>
-          <CompetitionEditor {...notes} />
+          <CompetitionEditor {...notes} tenantId={tenantId} />
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-teal-50 p-4">
             <div>
               <h3 className="font-bold">媒介報告書</h3>

@@ -77,12 +77,20 @@ export function workspacePatch(body: Row, today: string) {
           status = string(item.status);
         if (ids.has(id) || !Object.prototype.hasOwnProperty.call(competitorStatuses, status)) fail();
         ids.add(id);
+        const drawingId = item.drawingId ? string(item.drawingId, 36) : "";
+        if (drawingId && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(drawingId)) fail("図面の指定を確認してください");
+        const unavailable = item.drawingUnavailable;
         return {
           id,
           name: string(item.name, 120),
           price: item.price === null ? null : price(item.price),
           status,
           note: string(item.note, 300, true),
+          ...(drawingId
+            ? { drawingId, ...(item.drawingPrice != null ? { drawingPrice: price(item.drawingPrice) } : {}) }
+            : unavailable === "missing" || unavailable === "request" || unavailable === "notFound"
+              ? { drawingUnavailable: unavailable }
+              : {}),
         };
       });
       return { competition: { checked, items } };

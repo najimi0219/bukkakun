@@ -13,6 +13,21 @@ const model = new Module(filename, module);
 model._compile(compiled, filename);
 const { importDailyCsv, japanDay, mediumUrl, reportPeriod, summarize } = model.exports;
 
+test("競合の原図は物件番号を照合し、資料と確認結果を売主向け報告から除く", () => {
+  const { rivalDrawing, reportCompetition } = model.exports;
+  const file = { category: "competitor", extension: "pdf", name: "REINS原図_100000000012_例.pdf", link: null };
+  const id = "reins-100000000012";
+  assert.equal(rivalDrawing(file, id), true);
+  assert.equal(rivalDrawing(file, "reins-100000000013"), false);
+  assert.equal(rivalDrawing({ ...file, category: "contract" }, id), false);
+  assert.equal(rivalDrawing({ ...file, link: "https://example.com" }, id), false);
+  assert.equal(rivalDrawing({ ...file, extension: "zip" }, id), false);
+  const basic = { id, name: "例", status: "active", price: 10000000, note: "南向き" };
+  const row = { ...basic, drawingId: "internal", drawingPrice: 11000000, drawingUnavailable: "missing" };
+  assert.deepEqual(reportCompetition({ checked: "2026-12-18", items: [row] }).items, [basic]);
+  assert.equal(row.drawingId, "internal");
+});
+
 test("自動ログインのリンクは会社と登録済み媒体の物件番号を指定する", () => {
   const tenant = "a3485385-a822-4b05-bfa7-887486ecb256";
   const property = "1f56568b-535a-5dbe-9e00-e0b93985858b";
