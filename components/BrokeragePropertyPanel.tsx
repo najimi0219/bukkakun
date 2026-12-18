@@ -68,6 +68,52 @@ export function ListingBadge({ listing }: { listing: Listing }) {
   );
 }
 
+function PortalActions({ edit, metrics }: { edit: string; metrics: string }) {
+  const [notice, setNotice] = useState("");
+  const stop = useRef<(() => void) | null>(null);
+  useEffect(() => () => stop.current?.(), []);
+  function launch(url: string) {
+    stop.current?.();
+    const target = new URL(url);
+    const nonce = crypto.randomUUID();
+    target.hash = nonce;
+    const popup = window.open(target.href, "_blank");
+    if (!popup) {
+      setNotice("このサイトのポップアップを許可するか、下の通常リンクを使ってください。");
+      return;
+    }
+    setNotice("このPCのProject Studioに接続中…");
+    const receive = (event: MessageEvent) => {
+      if (event.source !== popup || event.origin !== target.origin ||
+          event.data?.type !== "brokerage-portal-ready" || event.data.nonce !== nonce) return;
+      cleanup();
+      setNotice("");
+      popup.postMessage({ type: "brokerage-portal-open", nonce }, target.origin);
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      setNotice("このPCからの応答がありません。起動直後は少し待って連携タブを再読み込みしてください。別の端末では下の通常リンクを使えます。");
+    }, 12000);
+    function cleanup() {
+      clearTimeout(timer);
+      window.removeEventListener("message", receive);
+    }
+    stop.current = cleanup;
+    window.addEventListener("message", receive);
+  }
+  return <>
+    <div className="mt-3 flex flex-wrap gap-2 text-sm font-semibold">
+      <button type="button" onClick={() => launch(metrics)} className="inline-flex items-center gap-1 rounded-md bg-teal-800 px-3 py-2 text-white hover:bg-teal-900">
+        <BarChart3 className="h-4 w-4" />反響確認 ↗
+      </button>
+      <button type="button" onClick={() => launch(edit)} className="rounded-md border border-teal-700 bg-white px-3 py-2 text-teal-900 hover:bg-teal-50">
+        物件を編集 ↗
+      </button>
+    </div>
+    {notice && <p role="status" className="mt-2 text-xs leading-5 text-amber-900">{notice}</p>}
+  </>;
+}
+
 function MediumLinks({ listing, autoMetrics }: { listing: Listing; autoMetrics?: string | null }) {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
@@ -89,17 +135,7 @@ function MediumLinks({ listing, autoMetrics }: { listing: Listing; autoMetrics?:
           target="_blank"
           rel="noopener noreferrer"
         >
-          反響・アクセス
-          <ArrowUpRight className="h-3.5 w-3.5" />
-        </a>
-      )}
-      {autoMetrics && (
-        <a className="inline-flex items-center gap-1 font-semibold text-teal-800 hover:underline"
-          href={autoMetrics} target="_blank" rel="noopener" referrerPolicy="origin">
-          {listing.medium === "suumo" ? "物件別反響グラフ" :
-            listing.medium === "reins" ? "引合情報（物件詳細）" :
-            listing.medium === "kenbiya" || autoMetrics.includes("medium=kenbiya") ? "物件別アクセス・反響" :
-            listing.medium === "homes" ? "物件別日別閲覧履歴" : "物件別アクセス・反響レポート"}（自動ログイン）
+          {autoMetrics ? "反響（通常リンク）" : "反響・アクセス"}
           <ArrowUpRight className="h-3.5 w-3.5" />
         </a>
       )}
@@ -536,15 +572,9 @@ export function BrokeragePropertyPanel({
                     </span>
                     {!shared && (
                       <div className="ml-auto flex flex-wrap items-center gap-3 text-xs font-semibold">
-                        {autoEdit && (
-                          <a className="rounded-md bg-teal-800 px-2 py-1.5 text-white hover:bg-teal-900"
-                            href={autoEdit} target="_blank" rel="noopener" referrerPolicy="origin">
-                            自動ログインで編集 ↗
-                          </a>
-                        )}
                         {url ? (
                           <a className="text-teal-800 hover:underline" href={url} target="_blank" rel="noopener noreferrer">
-                            {autoEdit ? "通常リンク" : action} ↗
+                            {autoEdit ? "編集（通常リンク）" : action} ↗
                           </a>
                         ) : (
                           <button type="button" onClick={() => setMedium(m)}>
@@ -572,6 +602,7 @@ export function BrokeragePropertyPanel({
                       <p className="break-all">
                         {item.checked_on} 確認　{item.reference}
                       </p>
+                      {autoEdit && autoMetrics && <PortalActions edit={autoEdit} metrics={autoMetrics} />}
                       <MediumLinks listing={item} autoMetrics={autoMetrics} />
                       {active && !shared && (!item.metrics_url || !item.listing_url) && (
                         <button type="button" className="text-teal-800 underline" onClick={() => setMedium(m)}>
