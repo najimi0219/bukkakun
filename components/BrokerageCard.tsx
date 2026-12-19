@@ -130,7 +130,7 @@ export function PropertyCard({
                 ))}
               </select>
             ) : (
-              stage && stages[stage]
+              stage && <span className="text-sm font-semibold">{stages[stage]}</span>
             )}
             {!editing &&
               (refresh ? (
@@ -146,7 +146,7 @@ export function PropertyCard({
                   {propertyPriceLabel(item)} <Pencil size={13} />
                 </button>
               ) : (
-                propertyPriceLabel(item)
+                <span className="font-bold tabular-nums">{propertyPriceLabel(item)}</span>
               ))}
           </div>
         </div>

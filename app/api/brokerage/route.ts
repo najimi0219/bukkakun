@@ -60,7 +60,9 @@ export async function POST(request: NextRequest) {
       throw new BrokerageError("入力データを確認してください");
     }
     const action = body.action;
-    if (action === "shared" || action === "shared-history" || action === "shared-report" || action === "shared-media-metrics")
+    // 閲覧リンク・社内共有リンクからの要求は token を持つ。できる操作はリンクの種類で sharedData が決める。
+    if (typeof body.token === "string" || action === "shared" || action === "shared-history" || action === "shared-report" ||
+        action === "shared-media-metrics")
       return json(await sharedData(brokerageDb(), body));
 
     const key = authKey();
@@ -97,7 +99,8 @@ export async function POST(request: NextRequest) {
     if (action === "companies") return json({ companies: await companies(db) });
     const tenant = id(body.tenantId);
     if (action === "company") return json({ data: await companyData(db, tenant) });
-    if (action === "issue-share" || action === "revoke-share") return json(await manageShare(db, tenant, action, body.days));
+    if (action === "issue-share" || action === "revoke-share" || action === "issue-staff-share" || action === "revoke-staff-share")
+      return json(await manageShare(db, tenant, action, body.days));
     return json(await propertyAction(db, tenant, body));
   } catch (error) {
     if (error instanceof BrokerageError) return json({ error: error.message }, error.status);

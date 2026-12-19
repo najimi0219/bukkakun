@@ -5,7 +5,7 @@ import { Building2, Clipboard, Link2, LockKeyhole, Search } from "lucide-react";
 import { currentStage, isFinishedStage, type Company, type ManagementData } from "@/lib/brokerage";
 import { PropertyCard } from "./BrokerageCard";
 import { BrokeragePropertyPanel } from "./BrokeragePropertyPanel";
-import { BrokerageRequestError, brokerageRequest } from "./brokerageClient";
+import { BrokerageRequestError, brokerageRequest, setBrokerageLinkToken } from "./brokerageClient";
 
 function leaveEditor() {
   return !document.querySelector('[data-report-dirty="true"], [data-faq-dirty="true"], [data-operations-dirty="true"]') ||
@@ -23,10 +23,14 @@ function Message({ error }: { error: string }) {
 function PropertyList({
   data,
   token,
+  staff,
   onRefresh,
 }: {
   data: ManagementData;
+  /** 会社用閲覧リンク（閲覧のみ）のトークン。 */
   token?: string;
+  /** 社内共有リンクで開いた編集画面。 */
+  staff?: boolean;
   onRefresh?: () => Promise<void>;
 }) {
   const [search, setSearch] = useState("");
@@ -58,6 +62,7 @@ function PropertyList({
           property={property}
           tenantId={data.company.id}
           token={token}
+          staff={staff}
           onRefresh={onRefresh}
         />
       </div>
@@ -232,6 +237,105 @@ function ShareControls({ data, refresh }: { data: ManagementData; refresh: () =>
   );
 }
 
+function StaffShareControls({ data, refresh }: { data: ManagementData; refresh: () => Promise<void> }) {
+  const [path, setPath] = useState("");
+  const [error, setError] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const active = !!data.staffShareIssued;
+  const issued = data.staffShareIssued
+    ? new Date(data.staffShareIssued).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", dateStyle: "medium", timeStyle: "short" })
+    : "";
+  const href = path ? window.location.origin + path : "";
+
+  async function update(revoke: boolean) {
+    if (
+      active &&
+      !confirm(
+        revoke
+          ? "社内共有リンクを失効させますか？配布済みのURLは開けなくなります。"
+          : "配布済みの社内共有リンクを失効させ、新しいリンクを発行しますか？",
+      )
+    )
+      return;
+    setBusy(true);
+    setError("");
+    setCopied(false);
+    try {
+      const result = await brokerageRequest<{ path?: string }>(revoke ? "revoke-staff-share" : "issue-staff-share", {
+        tenantId: data.company.id,
+      });
+      setPath(result.path ?? "");
+      await refresh();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "社内共有リンクを更新できませんでした");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section
+      className="brokerage-print-hide mt-3 space-y-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 sm:p-5"
+      aria-label="社内共有リンク"
+    >
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0 max-w-2xl flex-1">
+          <h2 className="flex items-center gap-2 font-bold text-amber-950">
+            <Link2 className="h-5 w-5" />
+            社内共有リンク
+          </h2>
+          <p className="mt-1 text-sm text-amber-950">
+            {active ? `発行済み　${issued}（日本時間）・失効させるまで有効` : "有効なリンクはありません。"}
+          </p>
+          <p className="mt-1 text-xs leading-relaxed text-amber-900">
+            運営用アクセスキーなしで、この会社の物件を運営画面と同じように閲覧・編集できます（資料・連絡先・Q&Aを含む）。
+            リンクの発行と失効、他社の物件、自動ログインは運営画面だけです。URLを知っている人は誰でも編集できるため、
+            社内だけで共有し、外部に渡った可能性があるときは再発行してください。URLは発行時にだけ表示されます。
+          </p>
+        </div>
+        <div className="flex flex-wrap items-end gap-2">
+          <button className="btn-primary" disabled={busy} onClick={() => void update(false)}>
+            {active ? "新しいURLを発行" : "URLを発行"}
+          </button>
+          {active && (
+            <button className="btn-secondary" disabled={busy} onClick={() => void update(true)}>
+              失効
+            </button>
+          )}
+        </div>
+      </div>
+      {href && (
+        <div className="flex flex-wrap gap-2">
+          <input
+            aria-label="発行された社内共有URL"
+            className="input min-w-48 flex-1"
+            value={href}
+            readOnly
+            onFocus={(event) => event.target.select()}
+          />
+          <button
+            className="btn-secondary"
+            onClick={() =>
+              void navigator.clipboard
+                .writeText(href)
+                .then(() => setCopied(true))
+                .catch(() => setError("URL欄からコピーしてください"))
+            }
+          >
+            <Clipboard className="h-4 w-4" />
+            {copied ? "コピー済み" : "コピー"}
+          </button>
+          <a href={href} target="_blank" rel="noopener noreferrer" className="btn-secondary">
+            閲覧画面を開く
+          </a>
+        </div>
+      )}
+      <Message error={error} />
+    </section>
+  );
+}
+
 function Shell({ children, title, subtitle }: { children: React.ReactNode; title: string; subtitle: string }) {
   return (
     <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-7 sm:px-8 sm:py-10">
@@ -257,6 +361,9 @@ export function BrokerageWorkspace() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
+
+  // 運営画面は運営者Cookieで操作する。別ページで設定されたリンクのトークンは使わない（下の読み込みより先に実行）。
+  useEffect(() => setBrokerageLinkToken(""), []);
 
   const loadCompanies = useCallback(async () => {
     const result = await brokerageRequest<{ companies: Company[] }>("companies");
@@ -373,8 +480,9 @@ export function BrokerageWorkspace() {
             (data?.company.id === selected ? (
               <div key={selected} className="space-y-5">
                 <details className="brokerage-print-hide">
-                  <summary className="cursor-pointer text-sm font-semibold text-teal-800">会社用閲覧リンクの管理</summary>
+                  <summary className="cursor-pointer text-sm font-semibold text-teal-800">閲覧リンクの管理（会社用・社内共有）</summary>
                   <ShareControls data={data} refresh={refresh} />
+                  <StaffShareControls data={data} refresh={refresh} />
                 </details>
                 <PropertyList data={data} onRefresh={refresh} />
               </div>
@@ -395,10 +503,12 @@ export function BrokerageCompanyView() {
     const controller = new AbortController();
     const share = window.location.hash.slice(1);
     if (!share) {
-      setError("会社用に発行された閲覧リンクから開いてください");
+      setError("発行された閲覧リンクから開いてください");
       return;
     }
-    void brokerageRequest<{ data: ManagementData }>("shared", { token: share }, controller.signal)
+    // 以降の要求（社内共有リンクでは保存も含む）にこのリンクのトークンを付ける。
+    setBrokerageLinkToken(share);
+    void brokerageRequest<{ data: ManagementData }>("shared", {}, controller.signal)
       .then((result) => {
         setToken(share);
         setData(result.data);
@@ -406,13 +516,26 @@ export function BrokerageCompanyView() {
       .catch((failure) => {
         if (!controller.signal.aborted) setError(failure.message);
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      setBrokerageLinkToken("");
+    };
   }, []);
+
+  async function refresh() {
+    const result = await brokerageRequest<{ data: ManagementData }>("company");
+    setData(result.data);
+  }
+
   return (
-    <Shell title={data?.company.name ?? "会社の物件確認"} subtitle="BukkenLink">
+    <Shell title={data?.company.name ?? "会社の物件確認"} subtitle={data?.staff ? "BukkenLink・社内共有" : "BukkenLink"}>
       <Message error={error} />
       {data ? (
-        <PropertyList data={data} token={token} />
+        data.staff ? (
+          <PropertyList data={data} staff onRefresh={refresh} />
+        ) : (
+          <PropertyList data={data} token={token} />
+        )
       ) : (
         !error && <p className="text-sm text-slate-600">会社の物件を読み込んでいます…</p>
       )}

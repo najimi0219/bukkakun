@@ -139,7 +139,15 @@ export interface BrokerageReport {
     series: ReportSeries[];
   };
 }
-export type ManagementData = { company: Company; properties: BrokerageProperty[]; shareExpires?: string | null };
+export type ManagementData = {
+  company: Company;
+  properties: BrokerageProperty[];
+  shareExpires?: string | null;
+  /** 運営画面のみ: 社内共有リンクの発行日時。未発行は null。 */
+  staffShareIssued?: string | null;
+  /** 社内共有リンクで開いたデータ。この会社に限り運営画面と同じ編集ができる。 */
+  staff?: boolean;
+};
 
 export const defaultQuestions = {
   sale_reason: "売却理由",

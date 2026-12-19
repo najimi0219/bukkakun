@@ -179,7 +179,7 @@ export function BrokerageOperations({ tenantId, propertyId }: { tenantId: string
     <div data-operations-dirty={dirty} className="space-y-5">
       <section aria-labelledby="brokerage-viewing-title" className="space-y-3 rounded-xl border border-slate-200 p-4">
         <h3 id="brokerage-viewing-title" className="font-bold">内見方法</h3>
-        <p className="text-xs text-slate-600">運営画面でのみ閲覧できる案内情報です。</p>
+        <p className="text-xs text-slate-600">運営画面と社内共有リンクだけで閲覧できる案内情報です。</p>
         <form onSubmit={(event) => { event.preventDefault(); void saveViewing(); }}>
           <fieldset disabled={savingViewing} className="min-w-0 space-y-3">
             <label className="label sm:max-w-56">

@@ -111,8 +111,13 @@ async function company(db: DB, tenant: string): Promise<Company> {
   return result;
 }
 
-export async function companyData(db: DB, tenant: string, shared = false): Promise<ManagementData> {
-  const [owner, properties, schedules, listings, share, files] = await Promise.all([
+/** operator: 運営画面 / staff: 社内共有リンク（この会社だけ運営画面と同じ内容） / company: 会社用閲覧リンク（公開項目のみ） */
+type Access = "operator" | "staff" | "company";
+
+export async function companyData(db: DB, tenant: string, access: Access = "operator"): Promise<ManagementData> {
+  const shared = access === "company";
+  const operator = access === "operator";
+  const [owner, properties, schedules, listings, share, staffShare, files] = await Promise.all([
     company(db, tenant),
     pages<PropertyRow>((from, to) =>
       db
@@ -142,7 +147,8 @@ export async function companyData(db: DB, tenant: string, shared = false): Promi
         .range(from, to)
         .overrideTypes<Array<Listing & { property_id: string }>, { merge: false }>(),
     ),
-    shared ? null : db.from("brokerage_shares").select("expires_at").eq("tenant_id", tenant).maybeSingle(),
+    operator ? db.from("brokerage_shares").select("expires_at").eq("tenant_id", tenant).maybeSingle() : null,
+    operator ? db.from("brokerage_staff_shares").select("issued_at").eq("tenant_id", tenant).maybeSingle() : null,
     shared
       ? []
       : pages<Material & { property_id: string }>((from, to) =>
@@ -171,6 +177,8 @@ export async function companyData(db: DB, tenant: string, shared = false): Promi
       listings: listingsByProperty.get(property.id) ?? [],
     })),
     ...(share ? { shareExpires: checked(share)?.expires_at ?? null } : {}),
+    ...(staffShare ? { staffShareIssued: checked(staffShare)?.issued_at ?? null } : {}),
+    ...(access === "staff" ? { staff: true } : {}),
   };
 }
 
@@ -180,16 +188,20 @@ function digest(token: string) {
 
 export async function companyFromShare(db: DB, token: unknown) {
   if (typeof token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw new BrokerageError("閲覧リンクが無効です", 404);
+  const hash = digest(token);
   const share = checked(
     await db
       .from("brokerage_shares")
       .select("tenant_id")
-      .eq("digest", digest(token))
+      .eq("digest", hash)
       .gt("expires_at", new Date().toISOString())
       .maybeSingle(),
   );
-  if (!share) throw new BrokerageError("閲覧リンクが無効か期限切れです", 404);
-  return share.tenant_id as string;
+  if (share) return { tenant: share.tenant_id as string, staff: false };
+  // 会社用リンクに一致しないときだけ社内共有リンクを調べる。
+  const staff = checked(await db.from("brokerage_staff_shares").select("tenant_id").eq("digest", hash).maybeSingle());
+  if (!staff) throw new BrokerageError("閲覧リンクが無効か期限切れです", 404);
+  return { tenant: staff.tenant_id as string, staff: true };
 }
 
 export async function manageShare(db: DB, tenant: string, action: string, validFor: unknown) {
@@ -197,7 +209,20 @@ export async function manageShare(db: DB, tenant: string, action: string, validF
     checked(await db.from("brokerage_shares").delete().eq("tenant_id", tenant));
     return {};
   }
+  if (action === "revoke-staff-share") {
+    checked(await db.from("brokerage_staff_shares").delete().eq("tenant_id", tenant));
+    return {};
+  }
   await company(db, tenant);
+  if (action === "issue-staff-share") {
+    const token = randomBytes(32).toString("base64url");
+    checked(
+      await db
+        .from("brokerage_staff_shares")
+        .upsert({ tenant_id: tenant, digest: digest(token), issued_at: new Date().toISOString() }, { onConflict: "tenant_id" }),
+    );
+    return { path: "/staff-properties#" + token };
+  }
   if (validFor !== 7 && validFor !== 30 && validFor !== 90)
     throw new BrokerageError("閲覧リンクの有効期間を確認してください");
   const token = randomBytes(32).toString("base64url");
@@ -782,8 +807,14 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
 }
 
 export async function sharedData(db: DB, body: Row) {
-  const tenant = await companyFromShare(db, body.token);
-  if (body.action === "shared") return { data: await companyData(db, tenant, true) };
+  const { tenant, staff } = await companyFromShare(db, body.token);
+  if (staff) {
+    // 社内共有リンク: リンクの会社に限り、運営画面と同じ閲覧・編集ができる。
+    // 会社はリンクから決め、要求の tenantId は使わない。リンクの発行・失効と他社の操作は運営画面だけ。
+    if (body.action === "shared" || body.action === "company") return { data: await companyData(db, tenant, "staff") };
+    return propertyAction(db, tenant, body);
+  }
+  if (body.action === "shared") return { data: await companyData(db, tenant, "company") };
 
   const property = id(body.propertyId);
   const available = checked(await db.from("properties").select("availability_status")

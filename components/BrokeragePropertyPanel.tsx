@@ -349,11 +349,14 @@ export function BrokeragePropertyPanel({
   property,
   tenantId,
   token,
+  staff = false,
   onRefresh,
 }: {
   property: BrokerageProperty;
   tenantId: string;
   token?: string;
+  /** 社内共有リンク: 編集は運営画面と同じ。このPCのProject Studioを使う自動ログイン・係数の自動取得は出さない。 */
+  staff?: boolean;
   onRefresh?: () => Promise<void>;
 }) {
   const shared = !!token;
@@ -470,8 +473,8 @@ export function BrokeragePropertyPanel({
         if (last !== (property.last_report_on || "") || next !== (property.next_report_on || ""))
           throw new Error("変更した報告日を先に保存してください");
         setCollecting(true);
-        let localMetrics: Awaited<ReturnType<typeof collectLocalMetrics>>;
-        try { localMetrics = await collectLocalMetrics(tenantId, property, start); }
+        let localMetrics: Awaited<ReturnType<typeof collectLocalMetrics>> | undefined;
+        try { localMetrics = staff ? undefined : await collectLocalMetrics(tenantId, property, start); }
         finally { setCollecting(false); }
         const result = await request<{ report: BrokerageReport }>(metricsOnly ? "preview-metrics" : "create-report", {
           start,
@@ -555,8 +558,9 @@ export function BrokeragePropertyPanel({
               const item = property.listings.find((l) => l.medium === m);
               const active = item?.status === "listed",
                 url = (active && item?.edit_url) || item?.admin_url || portals[m];
-              const autoEdit = !shared && brokeragePortalJump(tenantId, property.id, item, "edit");
-              const autoMetrics = !shared ? brokeragePortalJump(tenantId, property.id, item, "metrics") : null;
+              const local = !shared && !staff;
+              const autoEdit = local && brokeragePortalJump(tenantId, property.id, item, "edit");
+              const autoMetrics = local ? brokeragePortalJump(tenantId, property.id, item, "metrics") : null;
               const action = active || item?.status === "configured" || item?.status === "draft" ? "物件情報を編集" : "掲載をする";
               return (
                 <div
@@ -648,7 +652,9 @@ export function BrokeragePropertyPanel({
         </div>
         {!shared && (
           <p className="text-xs text-slate-600">
-            自動ログイン対応の媒体はPC上のProject Studioで対象物件を開きます。通常リンクやその他媒体の個別URLも利用できます。
+            {staff
+              ? "社内共有リンクでは媒体の通常リンクを使います。自動ログインと係数の自動取得は運営画面のPCで行います。"
+              : "自動ログイン対応の媒体はPC上のProject Studioで対象物件を開きます。通常リンクやその他媒体の個別URLも利用できます。"}
           </p>
         )}
         <h3 className="flex items-center gap-2 font-bold">

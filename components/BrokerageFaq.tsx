@@ -79,7 +79,7 @@ export function BrokerageFaq({ tenantId, propertyId }: { tenantId: string; prope
         {dirty && <span className="ml-2 text-xs font-semibold text-amber-800">未保存</span>}
       </summary>
       <div className="mt-3 space-y-3">
-        <p className="text-xs text-slate-600">案内時や業者からよく聞かれる質問と回答を記録します。運営者のみ閲覧できます。</p>
+        <p className="text-xs text-slate-600">案内時や業者からよく聞かれる質問と回答を記録します。運営画面と社内共有リンクだけで閲覧できます。</p>
         {!saved && !error && <p className="text-sm text-slate-600">読み込み中…</p>}
         {saved && (
           <form
