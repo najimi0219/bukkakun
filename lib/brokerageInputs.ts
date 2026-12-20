@@ -1,9 +1,11 @@
 import {
   BrokerageError,
+  advertisingPermissions,
   categories,
   competitorStatuses,
   defaultQuestions,
   isMedium,
+  mediumUrl,
   mandates,
   stages,
   validDay,
@@ -11,6 +13,8 @@ import {
   type FaqItem,
   type Material,
   type Medium,
+  type PartnerAdvertising,
+  type PartnerListing,
 } from "./brokerage";
 type Row = Record<string, unknown>;
 function fail(message = "入力項目を確認してください"): never {
@@ -122,10 +126,37 @@ export function activityInput(value: unknown): Activity {
     calls: n(a.calls),
     emails: n(a.emails),
     tours: n(a.tours),
+    partnerInquiryCount: n(a.partnerInquiryCount ?? null),
+    partnerInquiryNotes: string(a.partnerInquiryNotes ?? "", 1000, true),
     comment: string(a.comment, 5000, true),
     other: string(a.other, 2000, true),
     ongoing: string(a.ongoing, 2000, true),
   };
+}
+export function partnerAdvertisingInput(value: unknown): Omit<PartnerAdvertising, "revision"> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) fail();
+  const { permission, listings } = value as Row;
+  if (typeof permission !== "string" || !Object.hasOwn(advertisingPermissions, permission))
+    fail("他社広告の可否を選択してください");
+  if (!Array.isArray(listings) || listings.length > 50) fail("他社掲載は50件以内で登録してください");
+  const ids = new Set<string>();
+  const entries = rows(listings).map((row): PartnerListing => {
+    const id = string(row.id, 36);
+    const company = string(row.company, 160);
+    const { medium } = row;
+    if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id) || ids.has(id) ||
+        (medium !== "other" && !isMedium(medium))) fail("他社掲載の媒体・項目を確認してください");
+    ids.add(id);
+    let url: string | null;
+    try {
+      url = mediumUrl(medium === "other" ? "website" : medium, row.url);
+    } catch {
+      fail("掲載媒体に対応する、認証情報を含まない公開HTTPS URLを入力してください");
+    }
+    if (!url) fail("他社掲載の公開URLを入力してください");
+    return { id, company, medium, url };
+  });
+  return { permission: permission as PartnerAdvertising["permission"], listings: entries };
 }
 export function screenshot(input: unknown) {
   if (

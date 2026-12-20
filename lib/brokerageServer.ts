@@ -26,16 +26,18 @@ import {
   type ManagementData,
   type MediaMetricReport,
   type Metric,
+  type PartnerAdvertising,
   type PropertyFaq,
   type ReportSeries,
 } from "./brokerage";
 
-import { activityInput, faqInput, fileInput, graphInputs, screenshot, workspacePatch } from "./brokerageInputs";
+import { activityInput, faqInput, fileInput, graphInputs, partnerAdvertisingInput, screenshot, workspacePatch } from "./brokerageInputs";
 import {
   agentComment,
   emptyViewing,
   manualAgentInput,
   operationRevision,
+  partnerInquiryActivity,
   viewingInput,
   viewingMethods,
   type AgentInquiry,
@@ -48,7 +50,7 @@ type DB = SupabaseClient;
 type Row = Record<string, unknown>;
 const reportFields = "id,period_start,period_end,delivered_on,revision,snapshot";
 const propertyFields = "id,title,address,price,reins_id,availability_status,created_at";
-type PropertyRow = Omit<BrokerageProperty, keyof Schedule | "listings"> & { created_at: string };
+type PropertyRow = Omit<BrokerageProperty, keyof Schedule | "listings" | "partnerAdvertising"> & { created_at: string };
 interface Schedule
   extends Pick<
     BrokerageProperty,
@@ -117,7 +119,7 @@ type Access = "operator" | "staff" | "company";
 export async function companyData(db: DB, tenant: string, access: Access = "operator"): Promise<ManagementData> {
   const shared = access === "company";
   const operator = access === "operator";
-  const [owner, properties, schedules, listings, share, staffShare, files] = await Promise.all([
+  const [owner, properties, schedules, listings, share, staffShare, files, advertising] = await Promise.all([
     company(db, tenant),
     pages<PropertyRow>((from, to) =>
       db
@@ -160,8 +162,12 @@ export async function companyData(db: DB, tenant: string, access: Access = "oper
             .order("id")
             .range(from, to),
         ),
+    pages<PartnerAdvertising & { property_id: string }>((from, to) => db
+      .from("brokerage_partner_advertising").select("property_id,permission,listings,revision")
+      .eq("tenant_id", tenant).order("property_id").range(from, to)),
   ]);
   const schedulesByProperty = new Map(schedules.map(({ property_id, ...dates }) => [property_id, dates]));
+  const advertisingByProperty = new Map(advertising.map(({ property_id, ...data }) => [property_id, data]));
   const listingsByProperty = new Map<string, Listing[]>();
   for (const { property_id, ...listing } of listings) {
     const current = listingsByProperty.get(property_id) ?? [];
@@ -175,6 +181,7 @@ export async function companyData(db: DB, tenant: string, access: Access = "oper
       ...(shared ? {} : { files: files.filter((f) => f.property_id === property.id) }),
       ...(schedulesByProperty.get(property.id) ?? emptySchedule),
       listings: listingsByProperty.get(property.id) ?? [],
+      partnerAdvertising: advertisingByProperty.get(property.id),
     })),
     ...(share ? { shareExpires: checked(share)?.expires_at ?? null } : {}),
     ...(staffShare ? { staffShareIssued: checked(staffShare)?.issued_at ?? null } : {}),
@@ -538,7 +545,7 @@ async function propertyOperations(db: DB, tenant: string, property: string) {
 
 async function saveOperationsRow(
   db: DB,
-  table: "brokerage_viewing" | "brokerage_agent_notes",
+  table: "brokerage_viewing" | "brokerage_agent_notes" | "brokerage_partner_advertising",
   scope: { tenant_id: string; property_id: string; id?: string },
   updates: Row,
   expected: number,
@@ -564,6 +571,12 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
   const property = await loadProperty(db, tenant, id(body.propertyId));
   const today = japanDay();
   switch (body.action) {
+    case "save-partner-advertising": {
+      const advertising = partnerAdvertisingInput(body.advertising);
+      const revision = await saveOperationsRow(db, "brokerage_partner_advertising",
+        { tenant_id: tenant, property_id: property.id }, advertising, operationRevision(body.revision));
+      return { advertising: { ...advertising, revision } satisfies PartnerAdvertising };
+    }
     case "property-operations":
       return propertyOperations(db, tenant, property.id);
     case "save-viewing-operations": {
@@ -721,9 +734,13 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
           local.set(row.medium, row);
         }
       }
-      const [owner, internal, ...series] = await Promise.all([
+      const [owner, internal, partnerInquiries, ...series] = await Promise.all([
         company(db, tenant),
         internalReadings(db, tenant, property, period),
+        body.action === "preview-metrics" ? [] : pages<{ manual: ManualAgentInquiry }>((from, to) => db
+          .from("brokerage_agent_notes").select("manual").eq("tenant_id", tenant).eq("property_id", property.id)
+          .is("inquiry_id", null).not("manual->partnerListing", "is", null)
+          .gte("manual->>receivedOn", period.start).lte("manual->>receivedOn", period.end).order("id").range(from, to)),
         ...property.listings.map((listing) => readListing(db, tenant, property.id, listing, period, local.get(listing.medium))),
       ]);
       const latest = checked(
@@ -742,6 +759,7 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
         price: property.price,
         activity: {
           ...blankActivity,
+          ...partnerInquiryActivity(partnerInquiries.map(({ manual }) => manual)),
           ongoing: latest?.activity?.ongoing || "",
           comment: draftComment(
             [...series, internal],

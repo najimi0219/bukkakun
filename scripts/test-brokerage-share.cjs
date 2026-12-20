@@ -43,6 +43,7 @@ function seed(withStaffTable = true) {
       admin_url: "https://manager.suumo.jp/x", edit_url: "", note: "社内メモ",
     }],
     brokerage_shares: [],
+    brokerage_partner_advertising: [],
     brokerage_files: [{ tenant_id: tenant, property_id: open, id: "f1", name: "図面.pdf", category: "flyer", link: null, extension: "pdf" }],
     brokerage_faq: [{
       tenant_id: tenant, property_id: open, revision: 1,
@@ -80,6 +81,7 @@ function fakeDb(tables) {
     const query = {
       select(value) { if (mode === "select") columns = value; return query; },
       eq(key, value) { filters.push((row) => row[key] === value); return query; },
+      match(values) { for (const [key, value] of Object.entries(values)) query.eq(key, value); return query; },
       gt(key, value) { filters.push((row) => row[key] > value); return query; },
       not(key) { filters.push((row) => row[key] !== null && row[key] !== undefined); return query; },
       order() { return query; },
@@ -89,6 +91,8 @@ function fakeDb(tables) {
       maybeSingle() { one = true; return query; },
       single() { one = true; return query; },
       upsert(row, options) { mode = "upsert"; payload = row; conflict = options.onConflict; return query; },
+      insert(row) { mode = "insert"; payload = row; return query; },
+      update(row) { mode = "update"; payload = row; return query; },
       delete() { mode = "delete"; return query; },
       then(resolve, reject) { return Promise.resolve().then(run).then(resolve, reject); },
     };
@@ -101,10 +105,20 @@ function fakeDb(tables) {
         if (index >= 0) rows[index] = payload; else rows.push(payload);
         return { data: null, error: null };
       }
+      if (mode === "insert") {
+        if (rows.some((row) => row.tenant_id === payload.tenant_id && row.property_id === payload.property_id))
+          return { data: null, error: { code: "23505" } };
+        rows.push(payload);
+        return { data: null, error: null };
+      }
       const matched = rows.filter((row) => filters.every((filter) => filter(row)));
       if (mode === "delete") {
         tables[name] = rows.filter((row) => !matched.includes(row));
         return { data: null, error: null };
+      }
+      if (mode === "update") {
+        matched.forEach((row) => Object.assign(row, payload));
+        return { data: one ? matched[0] ?? null : matched, error: null };
       }
       const picked = columns === "*" ? matched
         : matched.map((row) => Object.fromEntries(columns.split(",").map((key) => [key, row[key]])));
@@ -229,4 +243,42 @@ test("マイグレーション適用前でも配布済みの会社用URLは開�
   const company = token(await server.manageShare(db, tenant, "issue-share", 90));
   assert.equal((await server.sharedData(db, { action: "shared", token: company })).data.properties.length, 1);
   await assert.rejects(server.manageShare(db, tenant, "issue-staff-share"), (error) => error.status === 503);
+});
+
+test("他社広告は物件単位で保存でき、旧版・他社の編集と閲覧リンクからの更新を拒否する", async () => {
+  const db = fakeDb(seed());
+  const staff = token(await server.manageShare(db, tenant, "issue-staff-share"));
+  const company = token(await server.manageShare(db, tenant, "issue-share", 30));
+  const partner = { id: inquiry, company: "掲載不動産", medium: "website", url: "https://example.com/listing" };
+  const request = { action: "save-partner-advertising", propertyId: open, revision: 0,
+    advertising: { permission: "allowed", listings: [partner] } };
+  await assert.rejects(server.sharedData(db, {
+    ...request, token: staff, advertising: { ...request.advertising, listings: [{ ...partner, url: "javascript:alert(1)" }] },
+  }), (error) => error.status === 400);
+  const saved = await server.sharedData(db, { ...request, token: staff });
+  assert.deepEqual(saved.advertising, { ...request.advertising, revision: 1 });
+  await assert.rejects(server.sharedData(db, { ...request, token: staff }), (error) => error.status === 409);
+  await assert.rejects(server.sharedData(db, { ...request, token: staff, tenantId: other, propertyId: foreign }), notFound);
+  await assert.rejects(server.sharedData(db, { ...request, token: company }));
+  const changed = await server.sharedData(db, {
+    ...request, token: staff, revision: 1, advertising: { permission: "denied", listings: [partner] },
+  });
+  assert.equal(changed.advertising.revision, 2);
+  const { data } = await server.sharedData(db, { action: "shared", token: company });
+  assert.deepEqual(data.properties[0].partnerAdvertising, changed.advertising);
+});
+
+test("他社経由の問い合わせは掲載元別に集計し、空欄と確認済みゼロを区別する", () => {
+  const { manualAgentInput, partnerInquiryActivity } = require("../lib/brokerageOperations.ts");
+  const { activityInput } = require("../lib/brokerageInputs.ts");
+  const { blankActivity } = require("../lib/brokerage.ts");
+  const entry = { companyName: "問い合わせ会社", contactName: "担当者", email: "", phone: "",
+    receivedOn: "2026-12-20", channel: "phone", kind: "other",
+    partnerListing: { company: "掲載不動産", medium: "website" } };
+  const stored = manualAgentInput(entry, "2026-12-20");
+  assert.deepEqual(partnerInquiryActivity([stored, stored, { ...stored, partnerListing: undefined }]), {
+    partnerInquiryCount: 2, partnerInquiryNotes: "掲載不動産・他社HP 2件",
+  });
+  assert.deepEqual(partnerInquiryActivity([]), { partnerInquiryCount: null, partnerInquiryNotes: "" });
+  assert.equal(activityInput({ ...blankActivity, partnerInquiryCount: 0 }).partnerInquiryCount, 0);
 });

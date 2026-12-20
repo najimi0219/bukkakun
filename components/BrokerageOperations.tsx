@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { japanDay } from "@/lib/brokerage";
+import { japanDay, partnerMediumName, type PartnerListing } from "@/lib/brokerage";
 import {
   emptyViewing, manualChannels, viewingMethods, viewingStatuses,
   type AgentInquiry, type ManualAgentInquiry, type ViewingDetails,
@@ -50,6 +50,7 @@ function AgentSummary({ inquiry }: { inquiry: AgentInquiry }) {
   const { details } = inquiry;
   const contact = inquiry.source === "manual" ? inquiry.details.contactName : inquiry.details.contact_name;
   const origin = inquiry.source === "manual" ? manualChannels[inquiry.details.channel] : "BukkenLinkフォーム";
+  const partner = inquiry.source === "manual" ? inquiry.details.partnerListing : undefined;
   return (
     <>
       <p className="font-semibold break-words">{inquiryCompany(inquiry)}{contact && <span className="ms-2 font-normal">{contact}</span>}</p>
@@ -57,6 +58,7 @@ function AgentSummary({ inquiry }: { inquiry: AgentInquiry }) {
         {receivedOn(inquiry)} ・ {origin} ・ {details.kind ? INQUIRY_KIND_LABEL[details.kind] : "その他"}
         {inquiry.source === "form" && INQUIRY_STATUS_LABEL[inquiry.details.status] && ` ・ ${INQUIRY_STATUS_LABEL[inquiry.details.status]}`}
       </p>
+      {partner && <p className="text-xs text-teal-800">他社掲載経由　{partner.company}・{partnerMediumName(partner.medium)}</p>}
       {(details.phone || details.email) && (
         <p className="flex flex-wrap gap-x-4 gap-y-1 break-all text-sm text-slate-700">
           {details.phone && <span>{details.phone}</span>}
@@ -75,7 +77,33 @@ function AgentSummary({ inquiry }: { inquiry: AgentInquiry }) {
   );
 }
 
-export function BrokerageOperations({ tenantId, propertyId }: { tenantId: string; propertyId: string }) {
+function PartnerInquirySource({ listings, value, onChange }: {
+  listings: PartnerListing[];
+  value: ManualAgentInquiry["partnerListing"];
+  onChange: (value: ManualAgentInquiry["partnerListing"]) => void;
+}) {
+  const options = new Map(listings.map(({ company, medium }) => [JSON.stringify([company, medium]), { company, medium }]));
+  const selected = value ? JSON.stringify([value.company, value.medium]) : "";
+  if (selected && value && !options.has(selected)) options.set(selected, value);
+  if (!options.size) return null;
+  return (
+    <label className="label sm:col-span-2">
+      他社掲載経由
+      <select className="input mt-1" value={selected} onChange={(event) => onChange(options.get(event.target.value))}>
+        <option value="">指定なし</option>
+        {[...options].map(([key, item]) => (
+          <option key={key} value={key}>{item.company}・{partnerMediumName(item.medium)}</option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+export function BrokerageOperations({ tenantId, propertyId, partnerListings }: {
+  tenantId: string;
+  propertyId: string;
+  partnerListings: PartnerListing[];
+}) {
   const [data, setData] = useState<Operations | null>(null);
   const [loadError, setLoadError] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -264,6 +292,8 @@ export function BrokerageOperations({ tenantId, propertyId }: { tenantId: string
                       {Object.entries(INQUIRY_KIND_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                     </select>
                   </label>
+                  <PartnerInquirySource listings={partnerListings} value={agent.details.partnerListing}
+                    onChange={(partnerListing) => changeManual({ partnerListing })} />
                 </div>
               )}
               <label className="label">

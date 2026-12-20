@@ -30,6 +30,18 @@ export const metricNames = {
   adClicks: "特別広告クリック",
 } as const;
 export type Medium = keyof typeof media;
+export const advertisingPermissions = {
+  unknown: "他社広告 未設定",
+  allowed: "他社広告 OK",
+  denied: "他社広告 NG",
+} as const;
+export type AdvertisingPermission = keyof typeof advertisingPermissions;
+export type PartnerListing = { id: string; company: string; medium: Medium | "other"; url: string };
+export type PartnerAdvertising = { permission: AdvertisingPermission; listings: PartnerListing[]; revision: number };
+export const emptyAdvertising: PartnerAdvertising = { permission: "unknown", listings: [], revision: 0 };
+export function partnerMediumName(medium: PartnerListing["medium"]) {
+  return medium === "website" ? "他社HP" : medium === "other" ? "その他" : media[medium].name;
+}
 export type Metric = keyof typeof metricNames;
 export type Source = Medium | "bukkenlink";
 export type Counts = Partial<Record<Metric, number>>;
@@ -59,6 +71,7 @@ export interface BrokerageProperty {
   reins_id: string | null;
   availability_status: string | null;
   listings: Listing[];
+  partnerAdvertising?: PartnerAdvertising;
   closed_stage?: string | null;
   mandate_start?: string | null;
   mandate_end?: string | null;
@@ -525,10 +538,15 @@ export type Activity = {
   calls: number | null;
   emails: number | null;
   tours: number | null;
+  partnerInquiryCount?: number | null;
+  partnerInquiryNotes?: string;
   other: string;
   ongoing: string;
 };
-export const blankActivity: Activity = { comment: "", calls: null, emails: null, tours: null, other: "", ongoing: "" };
+export const blankActivity: Activity = {
+  comment: "", calls: null, emails: null, tours: null, other: "", ongoing: "",
+  partnerInquiryCount: null, partnerInquiryNotes: "",
+};
 export function yen(value: number) {
   return (value / 10000).toLocaleString("ja-JP", { maximumFractionDigits: 4 }) + "万円";
 }

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowUpRight, BarChart3, CalendarDays, FileText, Upload } from "lucide-react";
 import {
   csvHeader,
+  emptyAdvertising,
   brokeragePortalJump,
   japanDay,
   listingStatuses,
@@ -24,6 +25,7 @@ import { ReportEditor } from "./ReportEditor";
 import { BrokerageReportView } from "./BrokerageReportView";
 import { BrokerageFaq } from "./BrokerageFaq";
 import { BrokerageOperations } from "./BrokerageOperations";
+import { BrokerageAdvertising } from "./BrokerageAdvertising";
 import { BrokerageMediaMetrics } from "./BrokerageMediaMetrics";
 import { brokerageBridgeGrant, brokerageRequest } from "./brokerageClient";
 import { collectLocalMetrics } from "@/lib/brokerageMetricBridge";
@@ -537,11 +539,13 @@ export function BrokeragePropertyPanel({
           </div>
         )}
         {!shared && <BrokerageFaq tenantId={tenantId} propertyId={property.id} />}
-        {!shared && <BrokerageOperations tenantId={tenantId} propertyId={property.id} />}
+        {!shared && <BrokerageOperations tenantId={tenantId} propertyId={property.id} partnerListings={property.partnerAdvertising?.listings ?? []} />}
         <h3 className="flex items-center gap-2 font-bold">
           <BarChart3 className="h-4 w-4 text-teal-700" />
           掲載媒体と反響
         </h3>
+        <BrokerageAdvertising advertising={property.partnerAdvertising ?? emptyAdvertising}
+          tenantId={tenantId} propertyId={property.id} refresh={shared ? undefined : onRefresh} />
         {metricsError && <p role="alert" className="text-xs text-red-800">{metricsError}</p>}
         {metricReports?.length === 0 && (
           <p className="text-xs text-slate-600">媒介報告を記録すると、媒体ごとに前回までの係数が表示されます。</p>

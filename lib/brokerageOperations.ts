@@ -1,4 +1,4 @@
-import { BrokerageError, validDay } from "./brokerage";
+import { BrokerageError, isMedium, partnerMediumName, validDay, type Activity, type PartnerListing } from "./brokerage";
 import { INQUIRY_KIND_LABEL, VIEWING_METHOD_LABEL, type Inquiry, type InquiryKind } from "./types";
 
 export const viewingMethods = { ...VIEWING_METHOD_LABEL, on_site: "現地待ち合わせ", other: "その他" } as const;
@@ -27,6 +27,7 @@ export type ManualAgentInquiry = {
   receivedOn: string;
   channel: keyof typeof manualChannels;
   kind: InquiryKind;
+  partnerListing?: Pick<PartnerListing, "company" | "medium">;
 };
 export type FormAgentInquiry = Pick<Inquiry,
   "id" | "company_name" | "contact_name" | "email" | "phone" | "message" | "status" |
@@ -74,7 +75,7 @@ export function viewingInput(value: unknown): ViewingDetails {
 }
 
 export function manualAgentInput(value: unknown, today: string): ManualAgentInquiry {
-  const { companyName, contactName, email, phone, receivedOn, channel, kind } = object(value, "業者情報を確認してください");
+  const { companyName, contactName, email, phone, receivedOn, channel, kind, partnerListing } = object(value, "業者情報を確認してください");
   if (!validDay(receivedOn) || receivedOn > today) invalid("問い合わせ日を確認してください");
   if (!member(manualChannels, channel) || !member(INQUIRY_KIND_LABEL, kind)) invalid("受付経路・問い合わせ種別を確認してください");
   const address = field(email, 254, "メールアドレス");
@@ -82,7 +83,28 @@ export function manualAgentInput(value: unknown, today: string): ManualAgentInqu
   return {
     companyName: field(companyName, 160, "会社名", true), contactName: field(contactName, 160, "担当者"),
     phone: field(phone, 50, "電話番号"), email: address, receivedOn, channel, kind,
+    ...(partnerListing == null ? {} : { partnerListing: partnerAttribution(partnerListing) }),
   };
+}
+
+function partnerAttribution(value: unknown): NonNullable<ManualAgentInquiry["partnerListing"]> {
+  const { company, medium } = object(value, "問い合わせ元の他社掲載を確認してください");
+  if (medium !== "other" && !isMedium(medium)) invalid("問い合わせ元の媒体を確認してください");
+  return { company: field(company, 160, "掲載会社", true), medium };
+}
+
+export function partnerInquiryActivity(inquiries: ManualAgentInquiry[]): Pick<Activity, "partnerInquiryCount" | "partnerInquiryNotes"> {
+  const bySource = new Map<string, number>();
+  let count = 0;
+  for (const { partnerListing } of inquiries) {
+    if (!partnerListing) continue;
+    const label = partnerListing.company + "・" + partnerMediumName(partnerListing.medium);
+    bySource.set(label, (bySource.get(label) ?? 0) + 1);
+    count++;
+  }
+  const notes = [...bySource].sort(([a], [b]) => a.localeCompare(b, "ja"))
+    .map(([label, total]) => `${label} ${total}件`).join("\n");
+  return { partnerInquiryCount: count || null, partnerInquiryNotes: notes.length > 1000 ? notes.slice(0, 999) + "…" : notes };
 }
 
 export function agentComment(value: unknown) {

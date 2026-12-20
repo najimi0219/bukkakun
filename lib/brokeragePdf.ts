@@ -98,6 +98,8 @@ export async function downloadReport(report: BrokerageReport) {
     if (a.comment) paragraph(a.comment);
     if (a.other) paragraph("その他の活動　" + a.other);
     if (a.ongoing) paragraph("前回からの継続案件　" + a.ongoing);
+    paragraph("他社掲載経由の問い合わせ状況　" + (a.partnerInquiryCount == null ? "件数未記録" : a.partnerInquiryCount + "件"), 15, green, true);
+    if (a.partnerInquiryNotes) paragraph(a.partnerInquiryNotes, 15);
   }
   if (s.competition?.checked) {
     heading("競合物件　／　" + s.competition.checked + " 確認");

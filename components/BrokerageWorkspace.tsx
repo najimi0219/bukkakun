@@ -8,7 +8,7 @@ import { BrokeragePropertyPanel } from "./BrokeragePropertyPanel";
 import { BrokerageRequestError, brokerageRequest, setBrokerageLinkToken } from "./brokerageClient";
 
 function leaveEditor() {
-  return !document.querySelector('[data-report-dirty="true"], [data-faq-dirty="true"], [data-operations-dirty="true"]') ||
+  return !document.querySelector('[data-report-dirty="true"], [data-faq-dirty="true"], [data-operations-dirty="true"], [data-advertising-dirty="true"]') ||
     confirm("未保存の変更を破棄して移動しますか？");
 }
 

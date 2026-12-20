@@ -120,12 +120,13 @@ export function ReportEditor({
           </div>
         );
       })}
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {(
           [
             ["calls", "電話反響"],
             ["emails", "個別メール数"],
             ["tours", "案内数"],
+            ["partnerInquiryCount", "他社掲載経由の問い合わせ件数"],
           ] as const
         ).map(([k, label]) => (
           <label key={k} className="label">
@@ -144,6 +145,7 @@ export function ReportEditor({
       {(
         [
           ["other", "その他活動"],
+          ["partnerInquiryNotes", "他社掲載経由の問い合わせ状況"],
           ["ongoing", "前回からの継続案件"],
           ["comment", "報告コメント"],
         ] as const
@@ -153,8 +155,8 @@ export function ReportEditor({
           <textarea
             rows={k === "comment" ? 7 : 2}
             className="input mt-1"
-            maxLength={k === "comment" ? 5000 : 2000}
-            value={a[k]}
+            maxLength={k === "comment" ? 5000 : k === "partnerInquiryNotes" ? 1000 : 2000}
+            value={a[k] ?? ""}
             onChange={(e) => set({ ...a, [k]: e.target.value })}
           />
         </label>

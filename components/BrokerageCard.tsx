@@ -1,9 +1,11 @@
 "use client";
 import { useState } from "react";
-import { ChevronRight, Pencil } from "lucide-react";
+import { ChevronRight, Globe2, Pencil } from "lucide-react";
 import {
   type BrokerageProperty,
   type Medium,
+  advertisingPermissions,
+  emptyAdvertising,
   currentStage,
   isFinishedStage,
   stages,
@@ -44,7 +46,7 @@ export function Mark({ medium }: { medium: Medium }) {
         "inline-grid h-6 w-6 shrink-0 place-items-center rounded-md text-xs font-bold text-white " + marks[medium][1]
       }
     >
-      {marks[medium][0]}
+      {medium === "website" ? <Globe2 size={15} /> : marks[medium][0]}
     </span>
   );
 }
@@ -72,6 +74,14 @@ export function PropertyCard({
   const cardListings = cardListingOrder.flatMap((status) =>
     item.listings.filter((listing) => listing.status === status).map((listing) => ({ listing, status })),
   );
+  const advertising = item.partnerAdvertising ?? emptyAdvertising;
+  const partnerMedia = new Map<Medium, number>();
+  for (const { medium } of advertising.listings) {
+    if (medium !== "other" && medium !== "website") partnerMedia.set(medium, (partnerMedia.get(medium) ?? 0) + 1);
+  }
+  const website = item.listings.find(({ medium }) => medium === "website");
+  const partnerWebsites = advertising.listings.filter(({ medium }) => medium === "website").length;
+  const partnerOther = advertising.listings.filter(({ medium }) => medium === "other").length;
   async function save(field: string, value: string | number) {
     setBusy(true);
     setError("");
@@ -184,8 +194,7 @@ export function PropertyCard({
         </p>
       )}
       <ul aria-label="媒体の掲載状況" className="my-3 flex flex-wrap items-center gap-2">
-        {cardListings.length ? (
-          cardListings.map(({ listing, status }) => {
+        {cardListings.map(({ listing, status }) => {
             const label = (
               <>
                 <Mark medium={listing.medium} />
@@ -208,13 +217,34 @@ export function PropertyCard({
                 ) : (
                   <span className={classes}>{label}</span>
                 )}
+                {partnerMedia.has(listing.medium) && (
+                  <p className="mt-0.5 text-center text-xs text-slate-600">他社掲載 {partnerMedia.get(listing.medium)}件</p>
+                )}
               </li>
             );
-          })
-        ) : (
-          <li className="text-xs text-slate-500">掲載中・反映待ち・入稿下書きの媒体なし</li>
+          })}
+        {!cardListings.some(({ listing }) => listing.medium === "website") && (
+          <li className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-1.5 py-1 text-xs text-slate-600">
+            <Mark medium="website" /> <b>自社HP</b> {listingStatuses[website?.status ?? "unknown"]}
+          </li>
         )}
+        {[...partnerMedia].filter(([medium]) => !cardListings.some(({ listing }) => listing.medium === medium))
+          .map(([medium, count]) => (
+            <li key={medium} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-1.5 py-1 text-xs">
+              <Mark medium={medium} /> <b>{media[medium].name}</b> 他社掲載 {count}件
+            </li>
+          ))}
+        {partnerWebsites > 0 && (
+          <li className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-1.5 py-1 text-xs">
+            <Mark medium="website" /> <b>他社HP</b> 他社掲載 {partnerWebsites}件
+          </li>
+        )}
+        {partnerOther > 0 && <li className="text-xs text-slate-600">その他の他社掲載 {partnerOther}件</li>}
       </ul>
+      <p className={`mb-3 text-xs font-semibold ${advertising.permission === "allowed" ? "text-teal-800"
+        : advertising.permission === "denied" ? "text-red-800" : "text-slate-600"}`}>
+        {advertisingPermissions[advertising.permission]}
+      </p>
       <div className="space-y-2 border-t border-slate-200 pt-3 text-xs tabular-nums">
         <div className="flex flex-wrap gap-x-3 gap-y-1">
           <b>{item.mandate_kind || "媒介種別未登録"}</b>

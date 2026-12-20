@@ -205,6 +205,11 @@ export function BrokerageReportView({ report, onClose }: { report: BrokerageRepo
           </p>
           <p>{a.comment}</p>
           {a.other && <p>その他活動　{a.other}</p>}
+          <div>
+            <h4 className="font-semibold">他社掲載経由の問い合わせ状況</h4>
+            <p>{a.partnerInquiryCount == null ? "件数未記録" : `${a.partnerInquiryCount}件`}</p>
+            {a.partnerInquiryNotes && <p>{a.partnerInquiryNotes}</p>}
+          </div>
           {a.ongoing && <p>継続案件　{a.ongoing}</p>}
           {snapshot.competition?.checked && (
             <>
