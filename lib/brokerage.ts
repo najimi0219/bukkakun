@@ -233,6 +233,12 @@ export function reportMediaSeries(report: BrokerageReport) {
   return report.snapshot.series.filter((series): series is ReportSeries & { medium: Medium } => series.medium !== "bukkenlink");
 }
 
+export function reportGraphMetrics(series: Pick<ReportSeries, "days">) {
+  return (Object.keys(metricNames) as Metric[]).filter((metric) =>
+    series.days.some(({ counts }) => counts[metric] !== undefined),
+  );
+}
+
 export function reportPrMedia(series: ReportSeries[], override?: string | null) {
   if (override != null) return override;
   return series.flatMap(({ medium, channelStatus }) =>

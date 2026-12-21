@@ -9,6 +9,7 @@ import {
   importDailyCsv,
   isMedium,
   japanDay,
+  manualReportCounts,
   media,
   normalizeCounts,
   normalizeListing,
@@ -51,6 +52,7 @@ import {
 
 type DB = SupabaseClient;
 type Row = Record<string, unknown>;
+const localMetricsTenant = "a3485385-a822-4b05-bfa7-887486ecb256";
 const reportFields = "id,period_start,period_end,delivered_on,revision,snapshot";
 const propertyFields = "id,title,address,price,reins_id,availability_status,created_at";
 type PropertyRow = Omit<BrokerageProperty, keyof Schedule | "listings" | "partnerAdvertising"> & { created_at: string };
@@ -336,6 +338,29 @@ async function existingDraft(db: DB, tenant: string, property: string, start: st
   ) as BrokerageReport | null;
 }
 
+async function updateReportDraft(db: DB, tenant: string, property: string, draft: BrokerageReport, snapshot: BrokerageReport["snapshot"]) {
+  const result = checked(await db.from("brokerage_reports")
+    .update({ snapshot, revision: (draft.revision ?? 0) + 1 })
+    .eq("tenant_id", tenant).eq("property_id", property).eq("id", draft.id)
+    .eq("revision", draft.revision).is("delivered_on", null).select(reportFields).maybeSingle());
+  if (!result) throw new BrokerageError("更新されました。履歴から再度開いてください", 409);
+  return result as BrokerageReport;
+}
+
+function localMetricAttempts(tenant: string, property: BrokerageProperty, input: unknown) {
+  const local = new Map<string, Row>();
+  if (input === undefined) return local;
+  if (!Array.isArray(input) || input.length > 5) throw new BrokerageError("媒体の係数を確認してください");
+  for (const row of input as Row[]) {
+    if (tenant !== localMetricsTenant || !row || !isMedium(row.medium) ||
+      !["homes", "suumo", "athome", "reins", "kenbiya"].includes(row.medium) || local.has(row.medium) ||
+      !property.listings.some(listing => listing.medium === row.medium && listing.reference === row.reference && ["listed", "configured"].includes(listing.status)) ||
+      !["取得済み", "取得失敗"].includes(String(row.status))) throw new BrokerageError("対象物件の媒体・物件番号を確認してください");
+    local.set(row.medium, row);
+  }
+  return local;
+}
+
 function draftId(tenant: string, property: string, start: string, end: string) {
   const value = createHash("sha256").update(JSON.stringify(["brokerage-report-draft", tenant, property, start, end])).digest("hex");
   return [value.slice(0, 8), value.slice(8, 12), "8" + value.slice(13, 16), "8" + value.slice(17, 20), value.slice(20, 32)].join("-");
@@ -444,6 +469,7 @@ async function readListing(
   period: ReturnType<typeof reportPeriod>,
   local?: Row,
   refreshEnabled = true,
+  existing?: ReportSeries,
 ) {
   const graph: { image?: string; from?: string; to?: string } = {};
   let refresh: ReportSeries["refresh"];
@@ -492,6 +518,14 @@ async function readListing(
       )
     : [];
   const byDay = new Map<string, DailyReading>();
+  const unknownObserved = "1970-01-01T00:00:00.000Z";
+  if (existing) {
+    for (const { day, counts } of existing.days) {
+      if (day >= period.start && day <= period.end && Object.keys(counts).length) {
+        byDay.set(day, { day, counts: { ...counts }, sources: [...existing.sources], received: existing.observedAt ?? unknownObserved });
+      }
+    }
+  }
   for (const row of rows) {
     const day = byDay.get(row.day) ?? { day: row.day, counts: {}, sources: [], received: row.observed_at };
     day.counts[row.metric] = row.value;
@@ -499,12 +533,14 @@ async function readListing(
     if (Date.parse(row.observed_at) > Date.parse(day.received)) day.received = row.observed_at;
     byDay.set(row.day, day);
   }
+  const summary = summarize(listing.medium, [...byDay.values()], period, listing, refresh);
   return {
-    ...summarize(listing.medium, [...byDay.values()], period, listing, refresh),
+    ...summary,
+    observedAt: summary.observedAt === unknownObserved ? null : summary.observedAt,
     reference: listing.reference,
-    screenshot: graph.image,
-    screenshotFrom: graph.image ? graph.from : undefined,
-    screenshotTo: graph.image ? graph.to : undefined,
+    screenshot: graph.image ?? existing?.screenshot,
+    screenshotFrom: graph.image ? graph.from : existing?.screenshotFrom,
+    screenshotTo: graph.image ? graph.to : existing?.screenshotTo,
   };
 }
 
@@ -741,10 +777,26 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
       );
       return {};
     }
-    case "save-report": {
+    case "save-report":
+    case "refresh-report-metrics": {
       const draft = await getReport(db, tenant, property.id, id(body.reportId), false);
       if (draft.delivered_on || draft.revision !== body.revision)
         throw new BrokerageError("報告済みまたは別の編集があるため、履歴を開き直してください", 409);
+      if (body.action === "refresh-report-metrics") {
+        if (draft.period_end > today) throw new BrokerageError("集計期間を確認してください");
+        const period = reportPeriod(null, null, draft.period_start, draft.period_end);
+        const local = localMetricAttempts(tenant, property, body.localMetrics);
+        const original = new Map(draft.snapshot.series.map((row) => [row.medium, row]));
+        const refreshed = await Promise.all(property.listings.flatMap((listing) => {
+          const old = original.get(listing.medium);
+          if (!["listed", "configured"].includes(listing.status) || old?.reference && old.reference !== listing.reference) return [];
+          return [readListing(db, tenant, property.id, listing, period, local.get(listing.medium), true, old)];
+        }));
+        for (const row of refreshed) original.set(row.medium, row);
+        const series = applyManualReportCounts([...original.values()], manualReportCounts(draft.snapshot.series));
+        const updated = await updateReportDraft(db, tenant, property.id, draft, { ...draft.snapshot, series });
+        return { report: await draftWithSheet(db, tenant, property.id, updated) };
+      }
       const changes = graphInputs(body.graphs);
       const series = draft.snapshot.series.map((row) =>
         row.medium !== "bukkenlink" && changes[row.medium] !== undefined
@@ -759,20 +811,7 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
         pdfAt: body.pdf ? new Date().toISOString() : undefined,
         series: body.manualCounts === undefined ? series : applyManualReportCounts(series, manualReportInput(body.manualCounts)),
       };
-      const result = checked(
-        await db
-          .from("brokerage_reports")
-          .update({ snapshot, revision: (draft.revision ?? 0) + 1 })
-          .eq("tenant_id", tenant)
-          .eq("property_id", property.id)
-          .eq("id", draft.id)
-          .eq("revision", draft.revision)
-          .is("delivered_on", null)
-          .select(reportFields)
-          .maybeSingle(),
-      );
-      if (!result) throw new BrokerageError("更新されました。履歴から再度開いてください", 409);
-      return { report: result as BrokerageReport };
+      return { report: await updateReportDraft(db, tenant, property.id, draft, snapshot) };
     }
     case "preview-metrics":
     case "create-report": {
@@ -780,17 +819,7 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
       const draftOnly = body.action === "create-report" && body.manual === true;
       const draft = body.action === "create-report" ? await existingDraft(db, tenant, property.id, period.start, period.end) : null;
       if (draft) return { report: await draftWithSheet(db, tenant, property.id, draft), reused: true };
-      const local = new Map<string, Row>();
-      if (body.localMetrics !== undefined) {
-        if (!Array.isArray(body.localMetrics) || body.localMetrics.length > 5) throw new BrokerageError("媒体の係数を確認してください");
-        for (const row of body.localMetrics as Row[]) {
-          if (tenant !== "a3485385-a822-4b05-bfa7-887486ecb256" || !row || !isMedium(row.medium) ||
-            !["homes", "suumo", "athome", "reins", "kenbiya"].includes(row.medium) || local.has(row.medium) ||
-            !property.listings.some(listing => listing.medium === row.medium && listing.reference === row.reference && ["listed", "configured"].includes(listing.status)) ||
-            !["取得済み", "取得失敗"].includes(String(row.status))) throw new BrokerageError("対象物件の媒体・物件番号を確認してください");
-          local.set(row.medium, row);
-        }
-      }
+      const local = localMetricAttempts(tenant, property, body.localMetrics);
       const [owner, internal, partnerInquiries, phone, ...series] = await Promise.all([
         company(db, tenant, body.action === "create-report"),
         internalReadings(db, tenant, property, period),

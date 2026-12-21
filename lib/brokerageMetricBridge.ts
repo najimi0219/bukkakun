@@ -14,11 +14,12 @@ function eligible(listing: Listing) {
     listing.medium === "reins" ? /^\d{12}$/.test(ref) : listing.medium === "kenbiya" && /^\d{5,10}$/.test(ref);
 }
 
-export function collectLocalMetrics(tenantId: string, property: BrokerageProperty, initial: string): Promise<LocalMetricAttempt[]> {
+export function collectLocalMetrics(tenantId: string, property: BrokerageProperty, initial: string, reportEnd?: string): Promise<LocalMetricAttempt[]> {
   if (tenantId !== tenant) return Promise.resolve([]);
   const listings = property.listings.filter(eligible).map(({ medium, reference }) => ({ medium, reference }));
   if (!listings.length) return Promise.resolve([]);
-  const period = reportPeriod(property.last_report_on, property.reported_through, initial, japanDay(new Date()));
+  const period = reportEnd ? reportPeriod(null, null, initial, reportEnd)
+    : reportPeriod(property.last_report_on, property.reported_through, initial, japanDay(new Date()));
   const fallback = listings.map(listing => ({ ...listing, status: "取得失敗" as const, days: [] }));
   const nonce = crypto.randomUUID();
   const popup = window.open(`${origin}/brokerage-metrics#${nonce}`, "_blank");
@@ -35,7 +36,7 @@ export function collectLocalMetrics(tenantId: string, property: BrokeragePropert
         ready = true; clearTimeout(timer);
         timer = setTimeout(finish, 11 * 60 * 1000);
         void brokerageBridgeGrant(tenantId, "metrics", nonce).then(grant => {
-          popup.postMessage({ type: "bukkenlink-metrics-start", nonce, grant, input: { tenantId, propertyId: property.id, from: period.previousStart, reportFrom: period.start, to: period.end, listings } }, origin);
+          popup.postMessage({ type: "bukkenlink-metrics-start", nonce, grant, input: { tenantId, propertyId: property.id, from: reportEnd ? period.start : period.previousStart, reportFrom: period.start, to: period.end, listings } }, origin);
         }).catch(() => {
           popup.postMessage({ type: "bukkenlink-metrics-auth-error", nonce }, origin);
           finish();

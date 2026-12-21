@@ -1,5 +1,5 @@
 import { PDFDocument } from "pdf-lib";
-import { competitionLines, daysInMetricReport, japanDay, media, metricNames, reportMediaSeries, reportMetricTotal, reportPrMedia, type BrokerageReport } from "./brokerage";
+import { competitionLines, daysInMetricReport, japanDay, media, metricNames, reportGraphMetrics, reportMediaSeries, reportMetricTotal, reportPrMedia, type BrokerageReport } from "./brokerage";
 import { blankReportForm, reportFormActivityFields } from "./brokerageReportForm";
 
 const dateFormatter = new Intl.DateTimeFormat("ja-JP-u-ca-japanese", {
@@ -183,8 +183,6 @@ export async function reportPdf(report: BrokerageReport) {
   const notes = [
     activity?.comment,
     ...activityDetails,
-    activity?.inquiryNotes && "問い合わせの経過　" + activity.inquiryNotes,
-    activity?.partnerInquiryNotes && "他社掲載経由の問い合わせ状況　" + activity.partnerInquiryNotes,
     activity?.ongoing && "前回からの継続案件　" + activity.ongoing,
   ].filter(Boolean).flatMap((value) => wrap(value!, width - 28, 14));
   cell("当社所見及び交渉経過連絡欄", left, 847, width, 29, "left", 15, true);
@@ -221,9 +219,10 @@ export async function reportPdf(report: BrokerageReport) {
     }
   }
 
-  const graphs = series.filter((row) => row.screenshot || (row.summaries.some((summary) => !summary.manual) && row.days.length > 1));
+  const graphs = series.map((row) => ({ row, metrics: reportGraphMetrics(row) }))
+    .filter(({ row, metrics }) => row.channelStatus === "listed" || row.screenshot || metrics.length > 0);
   let pendingGraph = false;
-  for (const [index, row] of graphs.entries()) {
+  for (const [index, { row, metrics }] of graphs.entries()) {
     const panelWidth = (width - 14) / 2;
     const panelX = left + (index % 2) * (panelWidth + 14);
     if (index % 2 === 0) await reserve(185);
@@ -239,8 +238,7 @@ export async function reportPdf(report: BrokerageReport) {
         // A legacy image may not decode. The stored readings can still be plotted.
       }
     }
-    const automatic = row.summaries.filter((summary) => !summary.manual);
-    const metric = automatic.find(({ metric }) => metric === "views")?.metric ?? automatic[0]?.metric;
+    const metric = metrics.includes("views") ? "views" : metrics[0];
     text(media[row.medium].name + (chart ? "　反響画面" : metric ? "　" + metricNames[metric] : ""), panelX + 10, y + 16, 14, "left", true);
     if (chart) {
       const scale = Math.min((panelWidth - 20) / chart.width, 118 / chart.height);
@@ -259,10 +257,13 @@ export async function reportPdf(report: BrokerageReport) {
         const barX = origin + (dayIndex + 0.5) * step;
         g.fillStyle = "#155e58";
         if (h) g.fillRect(barX - barWidth / 2, bottom - h, barWidth, h);
-        if (value !== undefined && row.days.length <= 13) text(number(value), barX, bottom - h - 8, 11, "center");
+        if (row.days.length <= 13) text(value === undefined ? "―" : number(value), barX, bottom - h - 8, 11, "center");
       });
       text(row.days[0]?.day ?? "", origin, y + 153, 11);
-      text(row.days.at(-1)?.day ?? "", origin + plotWidth, y + 153, 11, "right");
+      if (row.days.length > 1) text(row.days.at(-1)?.day ?? "", origin + plotWidth, y + 153, 11, "right");
+    } else {
+      text("日別データ未取得", panelX + panelWidth / 2, y + 76, 17, "center", true, panelWidth - 20);
+      text(report.period_start + " ～ " + report.period_end, panelX + panelWidth / 2, y + 106, 12, "center", false, panelWidth - 20);
     }
     pendingGraph = index % 2 === 0;
     if (!pendingGraph) y += 185;
@@ -299,7 +300,14 @@ export async function reportPdf(report: BrokerageReport) {
       draw([name, metricNames[summary.metric], reportMetricTotal(summary, days), number(summary.previous)]);
     }
     y += 7;
-    await appendText("未取得の数値は空欄。グラフは日別値、反響画面は媒体の集計画面です。");
+    await appendText("グラフの「―」は未取得の日です。反響画面は媒体の集計画面です。");
+  }
+  for (const [heading, value] of [["問い合わせの経過", activity?.inquiryNotes],
+    ["他社掲載経由の問い合わせ状況", activity?.partnerInquiryNotes]] as const) {
+    if (!value) continue;
+    await reserve(50);
+    await appendText(heading, true);
+    await appendText(value);
   }
   if (overflow.length) {
     await reserve(50);

@@ -494,6 +494,13 @@ export function BrokeragePropertyPanel({
   const [dirty, setDirty] = useState(false);
   const [collecting, setCollecting] = useState(false);
   const [preview, setPreview] = useState<BrokerageReport | null>(null);
+  async function refreshReportMetrics(draft: BrokerageReport) {
+    const localMetrics = staff ? undefined : await collectLocalMetrics(tenantId, property, draft.period_start, draft.period_end);
+    const result = await request<{ report: BrokerageReport }>("refresh-report-metrics", {
+      reportId: draft.id, revision: draft.revision, localMetrics,
+    });
+    return result.report;
+  }
   function closeReport() {
     if (!dirty || confirm("未保存の変更を破棄しますか？")) setReport(null);
   }
@@ -851,7 +858,7 @@ export function BrokeragePropertyPanel({
         <div ref={reportArea} className="space-y-4">
           {!shared && !report.delivered_on ? (
             <ReportEditor key={report.id} report={report} scope={scope} onSaved={setReport} onDirty={setDirty}
-              onClose={closeReport} canCopyLink={!staff} />
+              onClose={closeReport} canCopyLink={!staff} refreshMetrics={refreshReportMetrics} />
           ) : <BrokerageReportView key={report.id} report={report} onClose={closeReport} />}
           {!shared && !report.delivered_on && (
             <form

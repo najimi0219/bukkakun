@@ -1,6 +1,6 @@
 "use client";
 import { useState, useEffect } from "react";
-import { applyManualReportCounts, blankActivity, draftComment, manualReportCounts, media, type BrokerageReport } from "@/lib/brokerage";
+import { applyManualReportCounts, blankActivity, draftComment, manualReportCounts, media, reportGraphMetrics, reportMediaSeries, type BrokerageReport } from "@/lib/brokerage";
 import { blankReportForm, reportFormTextFields } from "@/lib/brokerageReportForm";
 import { brokerageReportPath, brokerageRequest } from "./brokerageClient";
 import { graphImage } from "./BrokerageFiles";
@@ -13,6 +13,7 @@ export function ReportEditor({
   onDirty,
   onClose,
   canCopyLink,
+  refreshMetrics,
 }: {
   report: BrokerageReport;
   scope: { tenantId: string; propertyId: string };
@@ -20,6 +21,7 @@ export function ReportEditor({
   onDirty: (v: boolean) => void;
   onClose: () => void;
   canCopyLink?: boolean;
+  refreshMetrics: (draft: BrokerageReport) => Promise<BrokerageReport>;
 }) {
   const [a, set] = useState(() => ({ ...blankActivity, ...report.snapshot.activity }));
   const [form, setForm] = useState(() => ({ ...blankReportForm, ...report.snapshot.form }));
@@ -104,6 +106,27 @@ export function ReportEditor({
     }
   }
 
+  async function refresh() {
+    if (dirty || busy) return;
+    setBusy(true);
+    setError("");
+    setMessage("媒体の反響を取得しています…");
+    try {
+      const updated = await refreshMetrics(report);
+      onSaved(updated);
+      set({ ...blankActivity, ...updated.snapshot.activity });
+      setMediaCounts(manualReportCounts(updated.snapshot.series));
+      const missing = reportMediaSeries(updated).filter((row) => row.channelStatus === "listed" && !row.screenshot && !reportGraphMetrics(row).length)
+        .map(({ medium }) => media[medium].name);
+      setMessage(missing.length ? `取得結果を反映しました。日別データ未取得　${missing.join("、")}` : "媒体の反響を更新しました");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "媒体の反響を更新できませんでした");
+      setMessage("");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const settings = (
       <details className="brokerage-print-hide mb-4 rounded-lg border border-slate-200 p-3">
         <summary className="cursor-pointer text-sm font-semibold">帳票の宛名・会社情報・レインズ登録</summary>
@@ -184,9 +207,10 @@ export function ReportEditor({
         <button className="btn-secondary" onClick={() => void save("xlsx")}>
           この内容で作成（スプレッドシート）
         </button>
+        <button className="btn-secondary" disabled={dirty} onClick={() => void refresh()}>媒体反響を再取得</button>
         {canCopyLink && <button className="btn-ghost" onClick={() => void copyLink()}>報告書リンクをコピー</button>}
         <p className="text-sm" role="status">
-          {busy ? "処理中…" : [dirty && "未保存の変更があります", message].filter(Boolean).join("　")}
+          {busy ? (message || "処理中…") : [dirty && "未保存の変更があります", message].filter(Boolean).join("　")}
         </p>
         {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
       </div>

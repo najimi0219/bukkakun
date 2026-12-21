@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import { Printer } from "lucide-react";
 import {
   competitionLines,
+  reportGraphMetrics,
   daysInMetricReport,
   japanDay,
   listingStatuses,
@@ -42,14 +43,16 @@ const inquiryCounts = [
 const inquiryBreakdown = [["customerCalls", "顧客電話"], ["agentCalls", "業者電話"]] as const;
 
 function MetricGraph({ series }: { series: ReportSeries }) {
-  const choices = series.summaries.filter((row) => !row.manual);
-  const initial = choices.find((row) => row.metric === "views")?.metric || choices[0]?.metric;
+  const choices = reportGraphMetrics(series);
+  const initial = choices.includes("views") ? "views" : choices[0];
   const [selected, setMetric] = useState<Metric | undefined>(initial);
-  const metric = choices.some((row) => row.metric === selected) ? selected : initial;
-  if (!metric) return null;
+  const metric = selected && choices.includes(selected) ? selected : initial;
+  if (!metric) return series.channelStatus === "listed" && !series.screenshot
+    ? <p className="mt-3 rounded-lg bg-slate-50 p-3 text-sm text-slate-600">日別データ未取得</p>
+    : null;
   const max = Math.max(1, ...series.days.map((row) => row.counts[metric] ?? 0));
   return (
-    <details className="brokerage-print-hide mt-4 rounded-lg border border-slate-200 p-3">
+    <details open={series.channelStatus === "listed"} className="brokerage-print-hide mt-4 rounded-lg border border-slate-200 p-3">
       <summary className="cursor-pointer text-sm font-semibold text-slate-700">日別グラフと明細</summary>
       <div className="mt-3">
         <label className="label">
@@ -59,9 +62,9 @@ function MetricGraph({ series }: { series: ReportSeries }) {
             value={metric}
             onChange={(event) => setMetric(event.target.value as Metric)}
           >
-            {choices.map((row) => (
-              <option key={row.metric} value={row.metric}>
-                {metricNames[row.metric]}
+            {choices.map((choice) => (
+              <option key={choice} value={choice}>
+                {metricNames[choice]}
               </option>
             ))}
           </select>

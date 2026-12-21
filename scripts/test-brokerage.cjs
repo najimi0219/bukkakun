@@ -210,3 +210,11 @@ test("報告間の増減率は同じ指標を比較し、日数の違いを補�
   assert.equal(metricChange(views(0, 2), views(10, 2), 2, 2), "−100%");
   assert.equal(metricChange(views(10, 1), views(12, 2), 2, 2), null);
 });
+
+test("反響グラフには実測の日別値を使い、手入力の合計だけで日別値を補わない", () => {
+  const { reportGraphMetrics } = model.exports;
+  const series = { days: [{ day: "2026-12-14", counts: { views: 0 } }, { day: "2026-12-15", counts: {} }],
+    summaries: [{ metric: "inquiries", total: 20, manual: true }] };
+  assert.deepEqual(reportGraphMetrics(series), ["views"]);
+  assert.deepEqual(reportGraphMetrics({ ...series, days: [] }), []);
+});
