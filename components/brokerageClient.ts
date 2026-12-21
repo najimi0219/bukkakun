@@ -22,3 +22,18 @@ export async function brokerageRequest<T>(action: string, input: Record<string, 
 export function brokerageBridgeGrant(tenantId: string, scope: "portal" | "metrics", nonce: string) {
   return brokerageRequest<{ grant: string }>("bridge-grant", { tenantId, scope, nonce }).then(result => result.grant);
 }
+
+export function brokerageReportPath(scope: { tenantId: string; propertyId: string }, reportId: string) {
+  return `/brokerage?${new URLSearchParams({ ...scope, reportId }).toString()}`;
+}
+
+export function brokerageReportTarget(search: string) {
+  const params = new URLSearchParams(search);
+  const tenantId = params.get("tenantId") ?? "";
+  const propertyId = params.get("propertyId") ?? "";
+  const reportId = params.get("reportId") ?? "";
+  const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+  return [tenantId, propertyId, reportId].every((id) => uuid.test(id))
+    ? { tenantId: tenantId.toLowerCase(), propertyId: propertyId.toLowerCase(), reportId: reportId.toLowerCase() }
+    : null;
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Printer } from "lucide-react";
 import {
   competitionLines,
@@ -11,11 +11,26 @@ import {
   metricNames,
   reportMediaSeries,
   reportMetricTotal,
+  type Activity,
   type BrokerageReport,
   type Metric,
   type Medium,
   type ReportSeries,
 } from "@/lib/brokerage";
+import type { ReportForm } from "@/lib/brokerageReportForm";
+import { reportMediaMetricLabel, reportMediaMetrics } from "./ReportMediaInputs";
+import { ReportNumberInput } from "./ReportNumberInput";
+
+type ReportEditing = {
+  activity: Activity;
+  form: ReportForm;
+  onActivity: (value: Activity) => void;
+  onForm: (value: ReportForm) => void;
+  onMetric: (medium: Medium, metric: Metric, value: number | null) => void;
+  actions: ReactNode;
+  settings: ReactNode;
+  extraMedia: ReactNode;
+};
 
 function MetricGraph({ series }: { series: ReportSeries }) {
   const choices = series.summaries.filter((row) => !row.manual);
@@ -86,8 +101,11 @@ function MetricGraph({ series }: { series: ReportSeries }) {
   );
 }
 
-function SeriesCard({ series, length }: { series: ReportSeries & { medium: Medium }; length: number }) {
+function SeriesCard({ series, length, onMetric }: { series: ReportSeries & { medium: Medium }; length: number; onMetric?: ReportEditing["onMetric"] }) {
   const hasManual = series.summaries.some((row) => row.manual);
+  const metrics = onMetric ? reportMediaMetrics(series.medium, series.summaries) : series.summaries.map(({ metric }) => metric);
+  const totals = new Map(series.summaries.map((summary) => [summary.metric, summary]));
+  const automatic = new Map((series.automaticSummaries ?? series.summaries).filter((row) => !row.manual).map((row) => [row.metric, row]));
   return (
     <section className="brokerage-report-section rounded-xl border border-slate-200 p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -99,7 +117,7 @@ function SeriesCard({ series, length }: { series: ReportSeries & { medium: Mediu
           </p>
         )}
       </div>
-      {series.summaries.length > 0 && (
+      {metrics.length > 0 && (
         <div className="mt-3 overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead>
@@ -110,15 +128,27 @@ function SeriesCard({ series, length }: { series: ReportSeries & { medium: Mediu
               </tr>
             </thead>
             <tbody>
-              {series.summaries.map((row) => (
-                <tr key={row.metric} className="border-b border-slate-100">
-                  <th scope="row" className="p-2 font-medium">
-                    {metricNames[row.metric]}
-                  </th>
-                  <td className="p-2 text-right font-semibold tabular-nums">{reportMetricTotal(row, length)}</td>
-                  <td className="p-2 text-right tabular-nums">{row.previous?.toLocaleString("ja-JP") ?? "比較なし"}</td>
-                </tr>
-              ))}
+              {metrics.map((metric) => {
+                const row = totals.get(metric);
+                const metricLabel = onMetric ? reportMediaMetricLabel(series.medium, metric) : metricNames[metric];
+                return (
+                  <tr key={metric} className="border-b border-slate-100">
+                    <th scope="row" className="p-2 font-medium">{metricLabel}</th>
+                    <td className="p-2 text-right font-semibold tabular-nums">
+                      {onMetric ? (
+                        <div className="ml-auto max-w-32">
+                          <ReportNumberInput compact label={`${media[series.medium].name} ${metricLabel}`}
+                            value={row?.manual ? row.total : null} automatic={automatic.get(metric)?.total} max={1_000_000_000}
+                            onChange={(value) => onMetric(series.medium, metric, value)} />
+                          {row?.manual ? <p className="text-xs font-normal text-teal-800">手入力</p>
+                            : row && row.measured < length && <p className="text-xs font-normal text-slate-600">一部取得</p>}
+                        </div>
+                      ) : row ? reportMetricTotal(row, length) : null}
+                    </td>
+                    <td className="p-2 text-right tabular-nums">{row?.previous?.toLocaleString("ja-JP") ?? "比較なし"}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -143,9 +173,10 @@ function SeriesCard({ series, length }: { series: ReportSeries & { medium: Mediu
   );
 }
 
-export function BrokerageReportView({ report, onClose }: { report: BrokerageReport; onClose: () => void }) {
+export function BrokerageReportView({ report, onClose, editing }: { report: BrokerageReport; onClose: () => void; editing?: ReportEditing }) {
   const { snapshot } = report;
-  const a = snapshot.activity;
+  const a = editing?.activity ?? snapshot.activity;
+  const f = editing?.form ?? snapshot.form;
   const length = daysInMetricReport({ from: report.period_start, to: report.period_end });
 
   function openPrintPdf() {
@@ -170,11 +201,12 @@ export function BrokerageReportView({ report, onClose }: { report: BrokerageRepo
   }
   return (
     <article className="brokerage-report rounded-2xl border border-slate-200 bg-white p-4 sm:p-7" aria-label="媒介報告書">
-      <div className="brokerage-print-hide mb-5 flex flex-wrap justify-between gap-2">
+      <div className={`brokerage-print-hide mb-5 flex flex-wrap items-start justify-between gap-2 ${editing ? "border-b border-teal-100 bg-white pb-3 sm:sticky sm:top-0 sm:z-10 sm:pt-2" : ""}`}>
         <button className="btn-secondary" onClick={onClose}>
           報告書を閉じる
         </button>
-        {report.id !== "preview" && (
+        {editing?.actions}
+        {!editing && report.id !== "preview" && (
           <button
             className="btn-secondary"
             onClick={() =>
@@ -186,25 +218,25 @@ export function BrokerageReportView({ report, onClose }: { report: BrokerageRepo
             保存内容のPDF
           </button>
         )}
-        {report.id !== "preview" && (
+        {!editing && report.id !== "preview" && (
           <button className="btn-secondary" onClick={() => void import("@/lib/brokerageWorkbook")
             .then(({ downloadReportWorkbook }) => downloadReportWorkbook(report))
             .catch(() => alert("スプレッドシートを作成できませんでした"))}>
             スプレッドシートを保存（Excel）
           </button>
         )}
-        <button className="btn-secondary" onClick={openPrintPdf}>
+        {!editing && <button className="btn-secondary" onClick={openPrintPdf}>
           <Printer className="h-4 w-4" />
           印刷・PDF保存
-        </button>
+        </button>}
       </div>
       <header className="mb-5 border-b-2 border-teal-700 pb-4">
         <p className="text-sm font-semibold text-teal-800">{snapshot.company}</p>
         <h2 className="mt-1 text-2xl font-bold text-slate-950">
           {report.id === "preview" ? "反響指標の集計" : "業務処理状況報告書"}
         </h2>
-        {snapshot.form?.recipient && <p className="mt-2 text-sm">{snapshot.form.recipient}</p>}
-        {snapshot.form?.number != null && <p className="text-sm">No. {snapshot.form.number}</p>}
+        {f?.recipient && <p className="mt-2 text-sm">{f.recipient}</p>}
+        {f?.number != null && <p className="text-sm">No. {f.number}</p>}
         <p className="mt-3 text-base font-semibold">{snapshot.property}</p>
         <p className="text-sm text-slate-600">{snapshot.address}</p>
         <dl className="mt-4 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
@@ -222,20 +254,55 @@ export function BrokerageReportView({ report, onClose }: { report: BrokerageRepo
         作成日は {japanDay(new Date(snapshot.createdAt))}{" "}
         です。集計最終日の数値は作成後に増える場合があります。媒体ごとに集計方法が異なるため、反響は合算していません。
       </p>
+      {editing?.settings}
       {report.id !== "preview" && a && (
         <section className="mb-4 space-y-2 whitespace-pre-wrap break-words text-sm leading-relaxed">
           <h3 className="font-bold">販売活動のご報告</h3>
-          <p>
-            電話反響 {a.calls ?? a.sheetPhone?.count ?? "未記録"}　個別メール {a.emails ?? "未記録"}　案内 {a.tours ?? "未記録"}
-          </p>
-          <p>{a.comment}</p>
-          {a.other && <p>その他活動　{a.other}</p>}
-          <div>
-            <h4 className="font-semibold">他社掲載経由の問い合わせ状況</h4>
-            <p>{a.partnerInquiryCount == null ? "件数未記録" : `${a.partnerInquiryCount}件`}</p>
-            {a.partnerInquiryNotes && <p>{a.partnerInquiryNotes}</p>}
-          </div>
-          {a.ongoing && <p>継続案件　{a.ongoing}</p>}
+          {editing ? (
+            <>
+              <div className="grid grid-cols-2 gap-3 rounded-lg border border-slate-200 p-3 lg:grid-cols-3">
+                {([["calls", "電話反響合計"], ["emails", "個別メール数"], ["tours", "案内数"],
+                  ["partnerInquiryCount", "他社掲載経由の問い合わせ件数"]] as const).map(([key, label]) => (
+                  <label key={key} className="label min-w-0">
+                    {label}
+                    <ReportNumberInput label={label} value={a[key]} automatic={key === "calls" ? a.sheetPhone?.count : undefined}
+                      onChange={(value) => editing.onActivity({ ...a, [key]: value })} />
+                    {key === "calls" && a.sheetPhone && <span className="mt-1 block text-xs font-normal text-slate-600">
+                      集計シート {a.sheetPhone.count}件{a.calls != null && "・手入力を使用"}
+                    </span>}
+                  </label>
+                ))}
+                {([["customerCalls", "顧客電話"], ["agentCalls", "業者電話"]] as const).map(([key, label]) => (
+                  <label key={key} className="label min-w-0">
+                    {label}
+                    <ReportNumberInput label={label} value={editing.form[key]}
+                      onChange={(value) => editing.onForm({ ...editing.form, [key]: value })} />
+                  </label>
+                ))}
+              </div>
+              {([["comment", "報告コメント", 5000], ["other", "その他活動", 2000],
+                ["partnerInquiryNotes", "他社掲載経由の問い合わせ状況", 1000], ["ongoing", "前回からの継続案件", 2000]] as const)
+                .map(([key, label, maxLength]) => (
+                  <label key={key} className="label">
+                    {label}
+                    <textarea className="input mt-1" value={a[key] ?? ""} maxLength={maxLength} rows={key === "comment" ? 7 : 2}
+                      onChange={(event) => editing.onActivity({ ...a, [key]: event.target.value })} />
+                  </label>
+                ))}
+            </>
+          ) : (
+            <>
+              <p>電話反響 {a.calls ?? a.sheetPhone?.count ?? "未記録"}　個別メール {a.emails ?? "未記録"}　案内 {a.tours ?? "未記録"}</p>
+              <p>{a.comment}</p>
+              {a.other && <p>その他活動　{a.other}</p>}
+              <div>
+                <h4 className="font-semibold">他社掲載経由の問い合わせ状況</h4>
+                <p>{a.partnerInquiryCount == null ? "件数未記録" : `${a.partnerInquiryCount}件`}</p>
+                {a.partnerInquiryNotes && <p>{a.partnerInquiryNotes}</p>}
+              </div>
+              {a.ongoing && <p>継続案件　{a.ongoing}</p>}
+            </>
+          )}
           {snapshot.competition?.checked && (
             <>
               <h3 className="font-bold">競合物件　{snapshot.competition.checked} 確認</h3>
@@ -248,9 +315,11 @@ export function BrokerageReportView({ report, onClose }: { report: BrokerageRepo
       )}
       <div className="space-y-3">
         <p className="text-sm font-semibold text-slate-700">集計期間　{report.period_start} ～ {report.period_end}</p>
+        {editing && <p className="brokerage-print-hide text-xs text-slate-600">表の数値を直接変更できます。入力を消すと取得済みの値に戻ります。</p>}
         {reportMediaSeries(report).map((series) => (
-          <SeriesCard key={series.medium} series={series} length={length} />
+          <SeriesCard key={series.medium} series={series} length={length} onMetric={editing?.onMetric} />
         ))}
+        {editing?.extraMedia}
       </div>
     </article>
   );

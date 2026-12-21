@@ -353,6 +353,7 @@ export function BrokeragePropertyPanel({
   token,
   staff = false,
   onRefresh,
+  initialReportId,
 }: {
   property: BrokerageProperty;
   tenantId: string;
@@ -360,6 +361,7 @@ export function BrokeragePropertyPanel({
   /** 社内共有リンク: 編集は運営画面と同じ。このPCのProject Studioを使う自動ログイン・係数の自動取得は出さない。 */
   staff?: boolean;
   onRefresh?: () => Promise<void>;
+  initialReportId?: string;
 }) {
   const shared = !!token;
   const [medium, setMedium] = useState<Medium | null>(null);
@@ -388,6 +390,22 @@ export function BrokeragePropertyPanel({
   const initial = !property.last_report_on;
   const startOn = nextReportStart(property.last_report_on, property.reported_through);
   const reportedToday = !!property.reported_through && property.reported_through >= today;
+
+  useEffect(() => {
+    if (!initialReportId) return;
+    const controller = new AbortController();
+    setBusy(true);
+    void brokerageRequest<{ report: BrokerageReport }>(shared ? "shared-report" : "report", {
+      tenantId, propertyId: property.id, reportId: initialReportId, token,
+    }, controller.signal).then(({ report }) => {
+      if (!controller.signal.aborted) setReport(report);
+    }).catch((failure: Error) => {
+      if (!controller.signal.aborted) setMessage({ error: failure.message, status: "" });
+    }).finally(() => {
+      if (!controller.signal.aborted) setBusy(false);
+    });
+    return () => controller.abort();
+  }, [initialReportId, property.id, shared, tenantId, token]);
 
   useEffect(() => {
     if (report?.id) reportArea.current?.scrollIntoView({ block: "start", behavior: "smooth" });
@@ -476,6 +494,9 @@ export function BrokeragePropertyPanel({
   const [dirty, setDirty] = useState(false);
   const [collecting, setCollecting] = useState(false);
   const [preview, setPreview] = useState<BrokerageReport | null>(null);
+  function closeReport() {
+    if (!dirty || confirm("未保存の変更を破棄しますか？")) setReport(null);
+  }
   async function generate(metricsOnly: boolean, manual = false) {
     if (dirty) return setMessage({ error: "編集中の下書きを先に保存してください", status: "" });
     await work(
@@ -828,21 +849,16 @@ export function BrokeragePropertyPanel({
       </div>
       {report && (
         <div ref={reportArea} className="space-y-4">
-          {!shared && !report.delivered_on && (
-            <ReportEditor key={"editor" + report.id} report={report} scope={scope} onSaved={setReport} onDirty={setDirty} />
-          )}
-          <BrokerageReportView
-            key={report.id}
-            report={report}
-            onClose={() => {
-              if (!dirty || confirm("未保存の変更を破棄しますか？")) setReport(null);
-            }}
-          />
+          {!shared && !report.delivered_on ? (
+            <ReportEditor key={report.id} report={report} scope={scope} onSaved={setReport} onDirty={setDirty}
+              onClose={closeReport} canCopyLink={!staff} />
+          ) : <BrokerageReportView key={report.id} report={report} onClose={closeReport} />}
           {!shared && !report.delivered_on && (
             <form
               className="brokerage-print-hide flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 p-4"
               onSubmit={(event) => {
                 event.preventDefault();
+                if (dirty) return;
                 void work(async () => {
                   const result = await request<{ report: BrokerageReport }>("deliver-report", {
                     reportId: report.id,

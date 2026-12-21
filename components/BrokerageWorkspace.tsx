@@ -6,7 +6,7 @@ import { currentStage, isFinishedStage, type Company, type ManagementData } from
 import { PropertyCard } from "./BrokerageCard";
 import { BrokeragePropertyPanel } from "./BrokeragePropertyPanel";
 import { BrokerageInstall } from "./BrokerageInstall";
-import { BrokerageRequestError, brokerageRequest, setBrokerageLinkToken } from "./brokerageClient";
+import { BrokerageRequestError, brokerageReportTarget, brokerageRequest, setBrokerageLinkToken } from "./brokerageClient";
 
 function leaveEditor() {
   return !document.querySelector('[data-report-dirty="true"], [data-faq-dirty="true"], [data-operations-dirty="true"], [data-advertising-dirty="true"]') ||
@@ -26,6 +26,7 @@ function PropertyList({
   token,
   staff,
   onRefresh,
+  reportTarget,
 }: {
   data: ManagementData;
   /** 会社用閲覧リンク（閲覧のみ）のトークン。 */
@@ -33,9 +34,11 @@ function PropertyList({
   /** 社内共有リンクで開いた編集画面。 */
   staff?: boolean;
   onRefresh?: () => Promise<void>;
+  reportTarget?: { propertyId: string; reportId: string };
 }) {
   const [search, setSearch] = useState("");
-  const [selected, setSelected] = useState("");
+  const [selected, setSelected] = useState(reportTarget?.propertyId ?? "");
+  const [initialReportId, setInitialReportId] = useState(reportTarget?.reportId);
   const [hide, setHide] = useState(false);
   const position = useRef(0);
   const query = search.trim().toLocaleLowerCase("ja-JP");
@@ -53,6 +56,7 @@ function PropertyList({
           onClick={() => {
             if (!leaveEditor()) return;
             setSelected("");
+            setInitialReportId(undefined);
             requestAnimationFrame(() => window.scrollTo(0, position.current));
           }}
         >
@@ -65,6 +69,7 @@ function PropertyList({
           token={token}
           staff={staff}
           onRefresh={onRefresh}
+          initialReportId={initialReportId}
         />
       </div>
     );
@@ -362,15 +367,19 @@ export function BrokerageWorkspace() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
+  const [reportTarget, setReportTarget] = useState<ReturnType<typeof brokerageReportTarget>>(null);
 
   // 運営画面は運営者Cookieで操作する。別ページで設定されたリンクのトークンは使わない（下の読み込みより先に実行）。
   useEffect(() => setBrokerageLinkToken(""), []);
 
   const loadCompanies = useCallback(async () => {
     const result = await brokerageRequest<{ companies: Company[] }>("companies");
+    const target = brokerageReportTarget(window.location.search);
+    const permitted = target && result.companies.some((company) => company.id === target.tenantId) ? target : null;
+    setReportTarget(permitted);
     setCompanies(result.companies);
     setSelected((previous) =>
-      result.companies.some((company) => company.id === previous) ? previous : result.companies[0]?.id || "",
+      permitted?.tenantId ?? (result.companies.some((company) => company.id === previous) ? previous : result.companies[0]?.id || ""),
     );
   }, []);
 
@@ -464,7 +473,10 @@ export function BrokerageWorkspace() {
                   type="button"
                   key={company.id}
                   onClick={() => {
-                    if (selected !== company.id && leaveEditor()) setSelected(company.id);
+                    if (selected !== company.id && leaveEditor()) {
+                      setReportTarget(null);
+                      setSelected(company.id);
+                    }
                   }}
                   aria-current={selected === company.id ? "page" : undefined}
                   className={selected === company.id ? "btn bg-teal-900 text-white" : "btn-secondary"}
@@ -486,7 +498,7 @@ export function BrokerageWorkspace() {
                   <ShareControls data={data} refresh={refresh} />
                   <StaffShareControls data={data} refresh={refresh} />
                 </details>
-                <PropertyList data={data} onRefresh={refresh} />
+                <PropertyList data={data} onRefresh={refresh} reportTarget={reportTarget?.tenantId === data.company.id ? reportTarget : undefined} />
               </div>
             ) : (
               !error && <p className="text-sm text-slate-600">会社の物件を読み込んでいます…</p>

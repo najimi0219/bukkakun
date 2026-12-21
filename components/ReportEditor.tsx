@@ -1,20 +1,25 @@
 "use client";
 import { useState, useEffect } from "react";
-import { blankActivity, manualReportCounts, media, type BrokerageReport } from "@/lib/brokerage";
+import { applyManualReportCounts, blankActivity, manualReportCounts, media, type BrokerageReport } from "@/lib/brokerage";
 import { blankReportForm, reportFormActivityFields, reportFormTextFields } from "@/lib/brokerageReportForm";
-import { brokerageRequest } from "./brokerageClient";
+import { brokerageReportPath, brokerageRequest } from "./brokerageClient";
 import { graphImage } from "./BrokerageFiles";
-import { ReportMediaInputs } from "./ReportMediaInputs";
+import { replaceReportMetric, ReportMediaInputs } from "./ReportMediaInputs";
+import { BrokerageReportView } from "./BrokerageReportView";
 export function ReportEditor({
   report,
   scope,
   onSaved,
   onDirty,
+  onClose,
+  canCopyLink,
 }: {
   report: BrokerageReport;
   scope: { tenantId: string; propertyId: string };
   onSaved: (r: BrokerageReport) => void;
   onDirty: (v: boolean) => void;
+  onClose: () => void;
+  canCopyLink?: boolean;
 }) {
   const [a, set] = useState(report.snapshot.activity ?? blankActivity);
   const [form, setForm] = useState(report.snapshot.form ?? blankReportForm);
@@ -87,18 +92,20 @@ export function ReportEditor({
       setBusy(false);
     }
   }
-  return (
-    <fieldset
-      data-report-dirty={dirty || busy}
-      disabled={busy}
-      className="brokerage-print-hide min-w-0 space-y-4 rounded-xl bg-teal-50 p-4"
-    >
-      <h3 className="font-bold">報告内容を編集</h3>
-      <p className="text-xs text-slate-600">
-        報告済みにすると会社の閲覧画面にも表示されます。画像に個人情報や他の物件が含まれていないか確認してください。
-      </p>
-      <ReportMediaInputs series={report.snapshot.series} entered={mediaCounts} onChange={setMediaCounts} />
-      <details className="rounded-lg bg-white p-3">
+
+  async function copyLink() {
+    const url = new URL(brokerageReportPath(scope, report.id), window.location.origin);
+    setError("");
+    try {
+      await navigator.clipboard.writeText(url.href);
+      setMessage("報告書リンクをコピーしました");
+    } catch {
+      setError("報告書リンクをコピーできませんでした");
+    }
+  }
+
+  const settings = (
+      <details className="brokerage-print-hide mb-4 rounded-lg border border-slate-200 p-3">
         <summary className="cursor-pointer text-sm font-semibold">帳票の宛名・会社情報・レインズ登録</summary>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           <label className="label">
@@ -130,6 +137,10 @@ export function ReportEditor({
           ))}
         </fieldset>
       </details>
+  );
+  const attachments = (
+    <details className="brokerage-print-hide space-y-2 rounded-lg border border-slate-200 p-3">
+      <summary className="cursor-pointer text-sm font-semibold">グラフの添付</summary>
       {report.snapshot.series.map((row) => {
         const m = row.medium;
         if (m === "bukkenlink") return null;
@@ -170,82 +181,40 @@ export function ReportEditor({
           </div>
         );
       })}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {(
-          [
-            ["calls", "電話反響"],
-            ["emails", "個別メール数"],
-            ["tours", "案内数"],
-            ["partnerInquiryCount", "他社掲載経由の問い合わせ件数"],
-          ] as const
-        ).map(([k, label]) => (
-          <label key={k} className="label">
-            {label}
-            <input
-              type="number"
-              min="0"
-              className="input mt-1"
-              placeholder={k === "calls" && a.sheetPhone ? String(a.sheetPhone.count) : "未記録"}
-              value={a[k] ?? ""}
-              onChange={(e) => set({ ...a, [k]: e.target.value === "" ? null : Number(e.target.value) })}
-            />
-            {k === "calls" && a.sheetPhone && (
-              <span className="mt-1 block text-xs font-normal text-slate-600">
-                集計シート {a.sheetPhone.count}件（記録 {a.sheetPhone.days}日分）{a.calls == null ? "" : "。手入力を使用します。"}
-              </span>
-            )}
-          </label>
-        ))}
-      </div>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {([["customerCalls", "顧客電話"], ["agentCalls", "業者電話"]] as const).map(([key, label]) => (
-          <label key={key} className="label">
-            {label}
-            <input type="number" min="0" max="1000000" className="input mt-1" placeholder="未記録"
-              value={form[key] ?? ""} onChange={(e) => setForm({
-                ...form, [key]: e.target.value === "" ? null : Number(e.target.value),
-              })} />
-          </label>
-        ))}
-      </div>
-      {(
-        [
-          ["other", "その他活動"],
-          ["partnerInquiryNotes", "他社掲載経由の問い合わせ状況"],
-          ["ongoing", "前回からの継続案件"],
-          ["comment", "報告コメント"],
-        ] as const
-      ).map(([k, label]) => (
-        <label key={k} className="label">
-          {label}
-          <textarea
-            rows={k === "comment" ? 7 : 2}
-            className="input mt-1"
-            maxLength={k === "comment" ? 5000 : k === "partnerInquiryNotes" ? 1000 : 2000}
-            value={a[k] ?? ""}
-            onChange={(e) => set({ ...a, [k]: e.target.value })}
-          />
-        </label>
-      ))}
-      <div className="flex flex-wrap items-center gap-3">
-        <button className="btn-primary" onClick={() => void save("pdf")}>
+    </details>
+  );
+  const actions = (
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <button className="btn-primary" disabled={!dirty} onClick={() => void save("draft")}>
+          変更を保存
+        </button>
+        <button className="btn-secondary" onClick={() => void save("pdf")}>
           この内容で作成（PDF）
         </button>
         <button className="btn-secondary" onClick={() => void save("xlsx")}>
           この内容で作成（スプレッドシート）
         </button>
-        <button className="btn-secondary" onClick={() => void save("draft")}>
-          下書きを保存
-        </button>
+        {canCopyLink && <button className="btn-ghost" onClick={() => void copyLink()}>報告書リンクをコピー</button>}
         <p className="text-sm" role="status">
-          {busy ? "処理中…" : dirty ? "未保存の変更があります" : message}
+          {busy ? "処理中…" : [dirty && "未保存の変更があります", message].filter(Boolean).join("　")}
         </p>
+        {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
       </div>
-      {error && (
-        <p role="alert" className="text-sm text-red-800">
-          {error}
-        </p>
-      )}
+  );
+  const series = applyManualReportCounts(report.snapshot.series, mediaCounts).map((row) =>
+    row.medium !== "bukkenlink" && row.medium in graphs
+      ? { ...row, screenshot: graphs[row.medium] ?? undefined, screenshotFrom: undefined, screenshotTo: undefined }
+      : row);
+  return (
+    <fieldset data-report-dirty={dirty || busy} disabled={busy} className="min-w-0">
+      <BrokerageReportView report={{ ...report, snapshot: { ...report.snapshot, series } }} onClose={onClose}
+        editing={{ activity: a, form, onActivity: set, onForm: setForm,
+          onMetric: (medium, metric, value) => setMediaCounts((current) => replaceReportMetric(current, medium, metric, value)),
+          actions, settings, extraMedia: <>
+            <ReportMediaInputs series={report.snapshot.series} entered={mediaCounts} onChange={setMediaCounts} />
+            {attachments}
+          </>,
+        }} />
     </fieldset>
   );
 }

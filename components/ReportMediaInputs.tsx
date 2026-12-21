@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { isMedium, media, metricNames, type ManualReportCounts, type Medium, type Metric, type ReportSeries } from "@/lib/brokerage";
+import { ReportNumberInput } from "./ReportNumberInput";
 
 const preferred: Medium[] = ["suumo", "homes", "athome"];
 const fields: Partial<Record<Medium, Metric[]>> = {
@@ -11,7 +12,7 @@ const fields: Partial<Record<Medium, Metric[]>> = {
   reins: ["views", "documentViews"],
 };
 
-function label(medium: Medium, metric: Metric) {
+export function reportMediaMetricLabel(medium: Medium, metric: Metric) {
   if (medium === "reins" && metric === "views") return "物件引合";
   if (medium === "suumo" && metric === "impressions") return "一覧PV";
   if (medium === "suumo" && metric === "views") return "詳細PV";
@@ -21,38 +22,35 @@ function label(medium: Medium, metric: Metric) {
   return metricNames[metric];
 }
 
+export function reportMediaMetrics(medium: Medium, summaries: ReportSeries["summaries"]) {
+  return [...new Set([...(fields[medium] ?? ["views", "inquiries"]), ...summaries.map(({ metric }) => metric)])] as Metric[];
+}
+
+export function replaceReportMetric(entered: ManualReportCounts, medium: Medium, metric: Metric, value: number | null): ManualReportCounts {
+  const counts = { ...entered[medium] };
+  if (value === null) delete counts[metric];
+  else counts[metric] = value;
+  const result = { ...entered };
+  if (Object.keys(counts).length) result[medium] = counts;
+  else delete result[medium];
+  return result;
+}
+
 export function ReportMediaInputs({ series, entered, onChange }: {
   series: ReportSeries[];
   entered: ManualReportCounts;
   onChange: (value: ManualReportCounts) => void;
 }) {
   const registered = series.flatMap(({ medium }) => medium === "bukkenlink" ? [] : [medium]);
-  const options = [...new Set([...preferred, ...registered, ...(Object.keys(media) as Medium[])])];
-  const [selected, setSelected] = useState<Medium>(registered.find((medium) => preferred.includes(medium)) ?? registered[0] ?? "suumo");
-  const channel = series.find((row) => row.medium === selected);
-  const automatic = channel?.automaticSummaries ?? channel?.summaries ?? [];
+  const options = [...new Set([...preferred, ...(Object.keys(media) as Medium[])])].filter((m) => !registered.includes(m));
+  const [selection, setSelected] = useState<Medium>();
+  const selected = selection && options.includes(selection) ? selection : options[0];
+  if (!selected) return null;
   const counts = entered[selected] ?? {};
-  const metrics = [...new Set([
-    ...(fields[selected] ?? ["views", "inquiries"]),
-    ...automatic.map(({ metric }) => metric),
-    ...(Object.keys(counts) as Metric[]),
-  ])];
-
-  function change(metric: Metric, value: string) {
-    const next = { ...counts };
-    if (value === "") delete next[metric];
-    else next[metric] = Number(value);
-    const result = { ...entered, [selected]: next };
-    if (!Object.keys(next).length) delete result[selected];
-    onChange(result);
-  }
 
   return (
-    <section className="space-y-3 rounded-lg border border-teal-200 bg-white p-3" aria-labelledby="report-media-inputs">
-      <h4 id="report-media-inputs" className="font-semibold">媒体別の反響を手入力</h4>
-      <p className="text-xs leading-relaxed text-slate-600">
-        この報告期間の合計を入力してください。空欄には取得済みの値を使います。確認した結果がゼロの場合は「0」を入力してください。
-      </p>
+    <details className="brokerage-print-hide space-y-3 rounded-lg border border-slate-200 p-3">
+      <summary className="cursor-pointer text-sm font-semibold">その他の媒体の反響を追加</summary>
       <label className="label sm:max-w-60">
         反響を入力する媒体
         <select className="input mt-1" value={selected} onChange={(event) => {
@@ -63,18 +61,15 @@ export function ReportMediaInputs({ series, entered, onChange }: {
         </select>
       </label>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {metrics.map((metric) => {
-          const recorded = automatic.find((entry) => entry.metric === metric)?.total;
-          return (
-            <label key={metric} className="label">
-              {label(selected, metric)}
-              <input type="number" inputMode="numeric" min="0" max="1000000000" step="1"
-                className="input mt-1" placeholder={recorded === undefined ? "未取得" : "取得済み " + recorded.toLocaleString("ja-JP")}
-                value={counts[metric] ?? ""} onChange={(event) => change(metric, event.target.value)} />
-            </label>
-          );
-        })}
+        {reportMediaMetrics(selected, []).map((metric) => (
+          <label key={`${selected}:${metric}`} className="label">
+            {reportMediaMetricLabel(selected, metric)}
+            <ReportNumberInput label={`${media[selected].name} ${reportMediaMetricLabel(selected, metric)}を追加`}
+              value={counts[metric]} max={1_000_000_000}
+              onChange={(value) => onChange(replaceReportMetric(entered, selected, metric, value))} />
+          </label>
+        ))}
       </div>
-    </section>
+    </details>
   );
 }
