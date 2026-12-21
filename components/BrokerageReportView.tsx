@@ -11,15 +11,17 @@ import {
   metricNames,
   reportMediaSeries,
   reportMetricTotal,
+  reportPrMedia,
   type Activity,
   type BrokerageReport,
   type Metric,
   type Medium,
   type ReportSeries,
 } from "@/lib/brokerage";
-import type { ReportForm } from "@/lib/brokerageReportForm";
+import { blankReportForm, type ReportForm } from "@/lib/brokerageReportForm";
 import { reportMediaMetricLabel, reportMediaMetrics } from "./ReportMediaInputs";
 import { ReportNumberInput } from "./ReportNumberInput";
+import { ReportSalesActivity } from "./ReportSalesActivity";
 
 type ReportEditing = {
   activity: Activity;
@@ -30,7 +32,14 @@ type ReportEditing = {
   actions: ReactNode;
   settings: ReactNode;
   extraMedia: ReactNode;
+  writeSellerComment: () => void;
 };
+
+const inquiryCounts = [
+  ["calls", "電話反響合計"], ["emails", "個別メール数"], ["tours", "案内数"],
+  ["partnerInquiryCount", "他社掲載経由の問い合わせ件数"],
+] as const;
+const inquiryBreakdown = [["customerCalls", "顧客電話"], ["agentCalls", "業者電話"]] as const;
 
 function MetricGraph({ series }: { series: ReportSeries }) {
   const choices = series.summaries.filter((row) => !row.manual);
@@ -255,14 +264,15 @@ export function BrokerageReportView({ report, onClose, editing }: { report: Brok
         です。集計最終日の数値は作成後に増える場合があります。媒体ごとに集計方法が異なるため、反響は合算していません。
       </p>
       {editing?.settings}
+      {report.id !== "preview" && <ReportSalesActivity form={f ?? blankReportForm} activity={a}
+        prMedia={reportPrMedia(snapshot.series)} onForm={editing?.onForm} onActivity={editing?.onActivity} />}
       {report.id !== "preview" && a && (
         <section className="mb-4 space-y-2 whitespace-pre-wrap break-words text-sm leading-relaxed">
-          <h3 className="font-bold">販売活動のご報告</h3>
+          <h3 className="font-bold">問い合わせ状況</h3>
           {editing ? (
             <>
               <div className="grid grid-cols-2 gap-3 rounded-lg border border-slate-200 p-3 lg:grid-cols-3">
-                {([["calls", "電話反響合計"], ["emails", "個別メール数"], ["tours", "案内数"],
-                  ["partnerInquiryCount", "他社掲載経由の問い合わせ件数"]] as const).map(([key, label]) => (
+                {inquiryCounts.map(([key, label]) => (
                   <label key={key} className="label min-w-0">
                     {label}
                     <ReportNumberInput label={label} value={a[key]} automatic={key === "calls" ? a.sheetPhone?.count : undefined}
@@ -272,7 +282,7 @@ export function BrokerageReportView({ report, onClose, editing }: { report: Brok
                     </span>}
                   </label>
                 ))}
-                {([["customerCalls", "顧客電話"], ["agentCalls", "業者電話"]] as const).map(([key, label]) => (
+                {inquiryBreakdown.map(([key, label]) => (
                   <label key={key} className="label min-w-0">
                     {label}
                     <ReportNumberInput label={label} value={editing.form[key]}
@@ -280,26 +290,46 @@ export function BrokerageReportView({ report, onClose, editing }: { report: Brok
                   </label>
                 ))}
               </div>
-              {([["comment", "報告コメント", 5000], ["other", "その他活動", 2000],
-                ["partnerInquiryNotes", "他社掲載経由の問い合わせ状況", 1000], ["ongoing", "前回からの継続案件", 2000]] as const)
-                .map(([key, label, maxLength]) => (
+              {([["inquiryNotes", "問い合わせの経過"], ["partnerInquiryNotes", "他社掲載経由の問い合わせ状況"]] as const)
+                .map(([key, label]) => (
                   <label key={key} className="label">
                     {label}
-                    <textarea className="input mt-1" value={a[key] ?? ""} maxLength={maxLength} rows={key === "comment" ? 7 : 2}
+                    <textarea className="input mt-1" value={a[key] ?? ""} maxLength={1000} rows={2}
                       onChange={(event) => editing.onActivity({ ...a, [key]: event.target.value })} />
                   </label>
                 ))}
             </>
           ) : (
             <>
-              <p>電話反響 {a.calls ?? a.sheetPhone?.count ?? "未記録"}　個別メール {a.emails ?? "未記録"}　案内 {a.tours ?? "未記録"}</p>
+              <dl className="grid grid-cols-2 gap-3 rounded-lg border border-slate-200 p-3 lg:grid-cols-3">
+                {[...inquiryCounts.map(([key, label]) => [label, a[key] ?? (key === "calls" ? a.sheetPhone?.count : undefined)] as const),
+                  ...inquiryBreakdown.map(([key, label]) => [label, f?.[key]] as const)].map(([label, count]) => (
+                  <div key={label}>
+                    <dt className="font-semibold">{label}</dt>
+                    <dd>{count == null ? "―" : `${count}件`}</dd>
+                  </div>
+                ))}
+              </dl>
+              {a.inquiryNotes && <p>{a.inquiryNotes}</p>}
+              {a.partnerInquiryNotes && <p>他社掲載経由　{a.partnerInquiryNotes}</p>}
+            </>
+          )}
+          <h3 className="pt-2 font-bold">当社所見及び交渉経過連絡欄</h3>
+          {editing ? (
+            <>
+              <button type="button" className="btn-secondary brokerage-print-hide" onClick={editing.writeSellerComment}>売主様向けの文案を入れる</button>
+              {([["comment", "報告コメント", 5000, 7], ["ongoing", "前回からの継続案件", 2000, 2]] as const)
+                .map(([key, label, maxLength, rows]) => (
+                  <label key={key} className="label">
+                    {label}
+                    <textarea className="input mt-1" value={a[key]} maxLength={maxLength} rows={rows}
+                      onChange={(event) => editing.onActivity({ ...a, [key]: event.target.value })} />
+                  </label>
+                ))}
+            </>
+          ) : (
+            <>
               <p>{a.comment}</p>
-              {a.other && <p>その他活動　{a.other}</p>}
-              <div>
-                <h4 className="font-semibold">他社掲載経由の問い合わせ状況</h4>
-                <p>{a.partnerInquiryCount == null ? "件数未記録" : `${a.partnerInquiryCount}件`}</p>
-                {a.partnerInquiryNotes && <p>{a.partnerInquiryNotes}</p>}
-              </div>
               {a.ongoing && <p>継続案件　{a.ongoing}</p>}
             </>
           )}

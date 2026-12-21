@@ -9,6 +9,7 @@ export type ReportForm = {
   registryDate: string;
   registryNumber: string;
   printAdvertisingDates: string;
+  prMedia?: string | null;
   visits: boolean;
   referrals: boolean;
   otherActivity: boolean;
@@ -18,7 +19,7 @@ export type ReportForm = {
 
 export const blankReportForm: ReportForm = {
   recipient: "", number: null, companyAddress: "", representative: "", agent: "", phone: "",
-  registryName: "", registryDate: "", registryNumber: "", printAdvertisingDates: "",
+  registryName: "", registryDate: "", registryNumber: "", printAdvertisingDates: "", prMedia: null,
   visits: false, referrals: false, otherActivity: false, customerCalls: null, agentCalls: null,
 };
 
@@ -30,8 +31,10 @@ export const reportFormTextFields = [
   { key: "phone", label: "会社電話番号", max: 50 },
   { key: "registryName", label: "登録指定流通機構名", max: 80 },
   { key: "registryNumber", label: "登録物件番号", max: 36 },
-  { key: "printAdvertisingDates", label: "情報誌（紙）等の掲載日", max: 65 },
 ] as const;
+
+export const reportPrintAdvertisingLimit = 160;
+export const reportPrMediaLimit = 180;
 
 export const reportFormActivityFields = [
   ["visits", "個別訪問"],

@@ -292,6 +292,9 @@ test("業務処理状況報告書は電話の未記録とゼロを維持し、�
   assert.equal(saved.customerCalls, null);
   assert.equal(saved.agentCalls, 0);
   assert.equal(saved.recipient, "受取人様");
+  assert.equal(saved.prMedia, null);
+  assert.equal(reportFormInput({ ...blankReportForm, prMedia: "  自社HP  " }, today).prMedia, "自社HP");
+  assert.equal(reportFormInput({ ...blankReportForm, prMedia: "" }, today).prMedia, "");
   assert.throws(() => reportFormInput({ ...blankReportForm, number: 0 }, today));
   assert.throws(() => reportFormInput({ ...blankReportForm, registryDate: "2026-12-22" }, today));
 });

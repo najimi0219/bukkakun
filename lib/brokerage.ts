@@ -233,6 +233,13 @@ export function reportMediaSeries(report: BrokerageReport) {
   return report.snapshot.series.filter((series): series is ReportSeries & { medium: Medium } => series.medium !== "bukkenlink");
 }
 
+export function reportPrMedia(series: ReportSeries[], override?: string | null) {
+  if (override != null) return override;
+  return series.flatMap(({ medium, channelStatus }) =>
+    channelStatus === "listed" && medium !== "reins" && medium !== "bukkenlink" ? [media[medium].name] : [],
+  ).join("、");
+}
+
 export function metricChange(
   latest: ReportSeries["summaries"][number],
   prior: ReportSeries["summaries"][number],
@@ -592,12 +599,13 @@ export type Activity = {
   tours: number | null;
   partnerInquiryCount?: number | null;
   partnerInquiryNotes?: string;
+  inquiryNotes?: string;
   other: string;
   ongoing: string;
 };
 export const blankActivity: Activity = {
   comment: "", calls: null, emails: null, tours: null, other: "", ongoing: "",
-  partnerInquiryCount: null, partnerInquiryNotes: "",
+  partnerInquiryCount: null, partnerInquiryNotes: "", inquiryNotes: "",
 };
 export function yen(value: number) {
   return (value / 10000).toLocaleString("ja-JP", { maximumFractionDigits: 4 }) + "万円";
@@ -613,64 +621,81 @@ export function draftComment(
   previous: Competition | undefined,
   price: number,
   start: string,
+  details: { end?: string; calls?: number | null; tours?: number | null; prMedia?: string | null } = {},
 ) {
-  const lines: string[] = [];
-  const greeting = "お世話になっております。本物件の販売活動についてご報告いたします。";
-  const closing = "今後も、お問い合わせや競合物件の状況を確認し、反響を見ながら掲載内容の見直しを進めてまいります。引き続き、どうぞよろしくお願い申し上げます。";
-  const posted = series.flatMap(({ medium, channelStatus }) =>
-    medium !== "bukkenlink" && channelStatus === "listed" ? [media[medium].name] : []);
-  const introduction = posted.length ? "掲載中の媒体は" + posted.join("、") + "です。" : "";
-  const render = () => [greeting, introduction, lines.join("\n"), closing].filter(Boolean).join("\n\n");
+  const dayLabel = (day: string) => `${Number(day.slice(5, 7))}月${Number(day.slice(8, 10))}日`;
+  const end = details.end;
+  let period = "";
+  if (validDay(start) && validDay(end)) {
+    const acrossYears = start.slice(0, 4) !== end.slice(0, 4);
+    const periodDate = (day: string) => (acrossYears ? day.slice(0, 4) + "年" : "") + dayLabel(day);
+    period = start === end ? periodDate(start) + "の" : periodDate(start) + "から" + periodDate(end) + "までの";
+  }
+  const greeting = "いつもお世話になっております。お預かりしている物件の" + period + "販売状況をご報告いたします。";
+  const posted = reportPrMedia(series, details.prMedia);
+  const reins = series.some(({ medium, channelStatus }) => medium === "reins" && channelStatus === "listed");
+  const activity = [
+    posted ? `${posted}に掲載し、購入をご検討のお客様に物件をご紹介しております。` : "",
+    reins ? "不動産会社向けには、レインズを通じて物件をご紹介しております。" : "",
+  ];
+  const responses: string[] = [];
+  if (details.calls != null) responses.push(details.calls > 0
+    ? `確認できた記録では、お電話でのお問い合わせを${details.calls.toLocaleString("ja-JP")}件いただきました。`
+    : "確認できた記録では、お電話でのお問い合わせはございませんでした。");
+  if (details.tours) responses.push(`現地のご案内は${details.tours.toLocaleString("ja-JP")}件ございました。`);
   const consumerMedia = series.filter(({ medium }) => medium !== "reins" && medium !== "bukkenlink");
   const comparable = consumerMedia.flatMap((row) => row.summaries.filter((entry) =>
     entry.metric === "views" && entry.measured === row.days.length && entry.previous !== null));
   const increased = comparable.some(({ total, previous }) => total > previous!);
   const decreased = comparable.some(({ total, previous }) => total < previous!);
   if (comparable.length) {
-    const trend = increased && decreased ? "増えた媒体と減った媒体がありました"
-      : increased ? "増加傾向でした" : decreased ? "減少傾向でした" : "横ばいでした";
-    lines.push("一般向けの詳細閲覧は、直前の同日数と比較できた範囲で" + trend + "。");
+    const trend = increased && decreased ? "増えた掲載先と減った掲載先がございました"
+      : increased ? "増えております" : decreased ? "減っております" : "同程度で推移しております";
+    responses.push("直前の同じ日数と比べられる掲載先では、物件ページの閲覧が" + trend + "。");
   }
   const onlineResponses = consumerMedia.flatMap(({ summaries }) => summaries.filter(({ metric }) => metric === "inquiries"));
   if (onlineResponses.length) {
-    lines.push(onlineResponses.some(({ total }) => total > 0)
-      ? "計測できた一般向け媒体でオンライン反響がありました。問い合わせ内容と内見へのつながりを確認します。"
-      : "計測できた一般向け媒体のオンライン反響は0件でした。");
+    responses.push(onlineResponses.some(({ total }) => total > 0)
+      ? "掲載先の物件ページからもお問い合わせをいただいております。ご検討状況を確認し、ご案内につなげてまいります。"
+      : "確認できた掲載先では、物件ページからのお問い合わせはございませんでした。");
   }
+  const market: string[] = [];
+  const closing = "引き続き、反響や周辺の販売状況を見ながらご紹介を進め、ご案内やお申し込みに進展がございましたら、私からご連絡いたします。どうぞよろしくお願いいたします。";
+  const render = () => [greeting, activity.filter(Boolean).join(""), responses.join(""), market.join("\n"), closing].filter(Boolean).join("\n\n");
   if (!current?.checked || current.checked < start) {
-    lines.push("この期間の競合状況は未確認です。");
     return render();
   }
   const active = current.items.filter((item) => item.status === "active");
-  lines.push(current.checked + "時点で、確認した競合のうち販売中は" + active.length + "件です。");
+  market.push(active.length ? `${dayLabel(current.checked)}に条件の近い物件を確認したところ、販売中は${active.length}件でした。`
+    : `${dayLabel(current.checked)}に確認した範囲では、条件の近い販売中の物件はございませんでした。`);
   const compare = previous?.checked && previous.checked < current.checked ? previous : null;
   for (const item of current.items) {
     const before = compare?.items.find((r) => r.id === item.id);
     if (before?.status === item.status) continue;
     const name = item.name + (item.price ? "（募集価格 " + yen(item.price) + "）" : "");
     if (item.status === "sold" && (!item.soldCheckedOn || item.soldCheckedOn >= start))
-      lines.push(
+      market.push(
         name +
           (item.soldBasis === "reins_missing"
-            ? "はレインズの検索結果から成約した可能性が高いと判断しました。"
-            : "は成約を確認しました。") +
-          (item.soldCheckedOn ? "確認日 " + item.soldCheckedOn + "。" : "") +
+            ? "は掲載が終了しており、成約した可能性が高いと見ております。成約情報が確認できましたら、改めてお伝えいたします。"
+            : "は成約を確認いたしました。") +
+          (item.soldCheckedOn ? dayLabel(item.soldCheckedOn) + "に確認しております。" : "") +
           (item.price && item.price < price
-            ? "当物件より募集価格が低く、価格差が購入の後押しになった可能性があります。"
+            ? "お預かりしている物件より募集価格が低く、価格差が購入を後押しした可能性もございます。"
             : ""),
       );
-    if (item.status === "ended") lines.push(name + "は掲載が終了しました。成約の有無は未確認です。");
-    if (compare && item.status === "active") lines.push(name + "の販売を新たに確認しました。");
+    if (item.status === "ended") market.push(name + "は掲載が終了いたしました。成約については、引き続き確認してまいります。");
+    if (compare && item.status === "active") market.push(name + "が新たに販売されていることを確認いたしました。");
   }
   if (compare) {
     const old = compare.items.filter((r) => r.status === "active");
     const delta = active.length - old.length;
     if (delta > 0)
-      lines.push(
-        "前回より販売中が" + delta + "件増え、競争が強まる可能性があります。写真や紹介文で当物件の特徴を伝えましょう。",
+      market.push(
+        "前回確認時より販売中の物件が" + delta + "件増えました。写真や紹介文を見直し、お預かりしている物件の特徴が伝わるように進めてまいります。",
       );
     if (delta < 0 && old.every((o) => current.items.some((i) => i.id === o.id)))
-      lines.push("販売中が前回より" + -delta + "件減り、類似物件の希少性が高まっている可能性があります。");
+      market.push("販売中の物件が前回確認時より" + -delta + "件減りました。条件の近い物件が少なくなっておりますので、この点も意識してご紹介してまいります。");
   }
   return render();
 }

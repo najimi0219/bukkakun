@@ -1,7 +1,7 @@
 "use client";
 import { useState, useEffect } from "react";
-import { applyManualReportCounts, blankActivity, manualReportCounts, media, type BrokerageReport } from "@/lib/brokerage";
-import { blankReportForm, reportFormActivityFields, reportFormTextFields } from "@/lib/brokerageReportForm";
+import { applyManualReportCounts, blankActivity, draftComment, manualReportCounts, media, type BrokerageReport } from "@/lib/brokerage";
+import { blankReportForm, reportFormTextFields } from "@/lib/brokerageReportForm";
 import { brokerageReportPath, brokerageRequest } from "./brokerageClient";
 import { graphImage } from "./BrokerageFiles";
 import { replaceReportMetric, ReportMediaInputs } from "./ReportMediaInputs";
@@ -21,16 +21,16 @@ export function ReportEditor({
   onClose: () => void;
   canCopyLink?: boolean;
 }) {
-  const [a, set] = useState(report.snapshot.activity ?? blankActivity);
-  const [form, setForm] = useState(report.snapshot.form ?? blankReportForm);
+  const [a, set] = useState(() => ({ ...blankActivity, ...report.snapshot.activity }));
+  const [form, setForm] = useState(() => ({ ...blankReportForm, ...report.snapshot.form }));
   const [mediaCounts, setMediaCounts] = useState(() => manualReportCounts(report.snapshot.series));
   const [graphs, setGraphs] = useState<Record<string, string | null>>({});
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState(""),
     [error, setError] = useState("");
   const dirty =
-    Object.keys(graphs).length > 0 || JSON.stringify(a) !== JSON.stringify(report.snapshot.activity ?? blankActivity) ||
-    JSON.stringify(form) !== JSON.stringify(report.snapshot.form ?? blankReportForm) ||
+    Object.keys(graphs).length > 0 || JSON.stringify(a) !== JSON.stringify({ ...blankActivity, ...report.snapshot.activity }) ||
+    JSON.stringify(form) !== JSON.stringify({ ...blankReportForm, ...report.snapshot.form }) ||
     JSON.stringify(mediaCounts) !== JSON.stringify(manualReportCounts(report.snapshot.series));
   useEffect(() => {
     onDirty(dirty || busy);
@@ -61,8 +61,8 @@ export function ReportEditor({
         pdf: format === "pdf",
       });
       onSaved(result.report);
-      set(result.report.snapshot.activity!);
-      setForm(result.report.snapshot.form ?? blankReportForm);
+      set({ ...blankActivity, ...result.report.snapshot.activity });
+      setForm({ ...blankReportForm, ...result.report.snapshot.form });
       setMediaCounts(manualReportCounts(result.report.snapshot.series));
       setGraphs({});
       if (format === "pdf") {
@@ -126,16 +126,6 @@ export function ReportEditor({
               onChange={(e) => setForm({ ...form, registryDate: e.target.value })} />
           </label>
         </div>
-        <fieldset className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-sm">
-          <legend className="mb-1 font-semibold">販売活動</legend>
-          {reportFormActivityFields.map(([key, label]) => (
-            <label key={key} className="flex items-center gap-2">
-              <input type="checkbox" checked={form[key]}
-                onChange={(e) => setForm({ ...form, [key]: e.target.checked })} />
-              {label}
-            </label>
-          ))}
-        </fieldset>
       </details>
   );
   const attachments = (
@@ -205,12 +195,20 @@ export function ReportEditor({
     row.medium !== "bukkenlink" && row.medium in graphs
       ? { ...row, screenshot: graphs[row.medium] ?? undefined, screenshotFrom: undefined, screenshotTo: undefined }
       : row);
+  function writeSellerComment() {
+    const comment = draftComment(series, report.snapshot.competition, undefined, report.snapshot.price ?? 0, report.period_start, {
+      end: report.period_end, calls: a.calls ?? a.sheetPhone?.count, tours: a.tours, prMedia: form.prMedia,
+    });
+    if (comment === a.comment) return;
+    if (a.comment.trim() && !window.confirm("現在の報告コメントを売主様向けの文案に差し替えますか？")) return;
+    set({ ...a, comment });
+  }
   return (
     <fieldset data-report-dirty={dirty || busy} disabled={busy} className="min-w-0">
       <BrokerageReportView report={{ ...report, snapshot: { ...report.snapshot, series } }} onClose={onClose}
         editing={{ activity: a, form, onActivity: set, onForm: setForm,
           onMetric: (medium, metric, value) => setMediaCounts((current) => replaceReportMetric(current, medium, metric, value)),
-          actions, settings, extraMedia: <>
+          actions, settings, writeSellerComment, extraMedia: <>
             <ReportMediaInputs series={report.snapshot.series} entered={mediaCounts} onChange={setMediaCounts} />
             {attachments}
           </>,

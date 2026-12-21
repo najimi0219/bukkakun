@@ -1,4 +1,4 @@
-import { competitionLines, daysInMetricReport, japanDay, media, metricNames, reportMediaSeries, type BrokerageReport } from "./brokerage";
+import { competitionLines, daysInMetricReport, japanDay, media, metricNames, reportMediaSeries, reportPrMedia, type BrokerageReport } from "./brokerage";
 import { blankReportForm, reportFormActivityFields } from "./brokerageReportForm";
 
 type CellValue = string | number | null;
@@ -50,18 +50,18 @@ export function brokerageReportSheet(report: BrokerageReport, subtitle = "販売
     pair("代表者名", f.representative, "担当者名", f.agent),
     wide("電話番号", f.phone),
     heading("販売活動状況"),
-    wide("PR媒体への掲示", series.filter(({ medium, channelStatus }) => medium !== "reins" && channelStatus === "listed")
-      .map(({ medium }) => media[medium].name).join(" ／ ")),
     wide("情報誌（紙）等", f.printAdvertisingDates),
-    wide("その他販売活動", reportFormActivityFields.filter(([key]) => f[key]).map(([, label]) => label).join("、")),
+    wide("PR媒体への掲示", reportPrMedia(s.series, f.prMedia)),
+    wide("その他販売活動", [reportFormActivityFields.filter(([key]) => f[key]).map(([, label]) => label).join("、"), a?.other]
+      .filter(Boolean).join("\n")),
     heading("問い合わせ状況（件）"),
     pair("電話反響合計", a?.calls ?? a?.sheetPhone?.count ?? null, "個別メール", a?.emails ?? null),
     pair("顧客電話", f.customerCalls, "業者電話", f.agentCalls),
     pair("現地案内", a?.tours ?? null, "他社掲載経由", a?.partnerInquiryCount ?? null),
+    wide("問い合わせの経過", a?.inquiryNotes ?? null),
+    wide("他社掲載の状況", a?.partnerInquiryNotes ?? null),
     heading("当社所見及び交渉経過連絡欄"),
     { cells: [cell(notes, "value", 5)], height: Math.min(406, Math.max(94, lines * 15 + 10)) },
-    wide("その他の活動", a?.other ?? null),
-    wide("他社掲載の状況", a?.partnerInquiryNotes ?? null),
     wide("前回からの継続案件", a?.ongoing ?? null),
   ];
   const days = daysInMetricReport({ from: report.period_start, to: report.period_end });

@@ -847,6 +847,7 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
             latest?.competition,
             property.price,
             period.start,
+            { end: period.end, calls: phone?.sheetPhone?.count },
           ),
         },
         company: owner.name,

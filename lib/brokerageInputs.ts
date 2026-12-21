@@ -18,7 +18,7 @@ import {
   type PartnerAdvertising,
   type PartnerListing,
 } from "./brokerage";
-import { reportFormActivityFields, reportFormTextFields, type ReportForm } from "./brokerageReportForm";
+import { reportFormActivityFields, reportFormTextFields, reportPrMediaLimit, reportPrintAdvertisingLimit, type ReportForm } from "./brokerageReportForm";
 type Row = Record<string, unknown>;
 function fail(message = "入力項目を確認してください"): never {
   throw new BrokerageError(message);
@@ -131,6 +131,7 @@ export function activityInput(value: unknown): Activity {
     tours: reportCount(a.tours),
     partnerInquiryCount: reportCount(a.partnerInquiryCount ?? null),
     partnerInquiryNotes: string(a.partnerInquiryNotes ?? "", 1000, true),
+    inquiryNotes: string(a.inquiryNotes ?? "", 1000, true),
     comment: string(a.comment, 5000, true),
     other: string(a.other, 2000, true),
     ongoing: string(a.ongoing, 2000, true),
@@ -145,6 +146,8 @@ export function reportFormInput(value: unknown, today: string): ReportForm {
     registryDate: date(row.registryDate),
     customerCalls: reportCount(row.customerCalls),
     agentCalls: reportCount(row.agentCalls),
+    printAdvertisingDates: string(row.printAdvertisingDates ?? "", reportPrintAdvertisingLimit, true),
+    prMedia: row.prMedia == null ? null : string(row.prMedia, reportPrMediaLimit, true),
   } as ReportForm;
   if (form.number === 0) fail("報告No.は1以上で入力してください");
   if (form.registryDate > today) fail("レインズの登録年月日を確認してください");

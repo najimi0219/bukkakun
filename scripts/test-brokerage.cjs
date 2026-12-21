@@ -68,9 +68,9 @@ test("成約欄に確認日の範囲を残し、検索結果による成約推�
   assert.match(line, /成約（推定）.*2026-12-16.*2026-12-18/);
   const previous = { checked: "2026-12-16", items: [{ ...sold, status: "active" }] };
   const text = draftComment([], current, previous, 12000000, "2026-12-15");
-  assert.match(text, /販売中は0件/);
+  assert.match(text, /販売中の物件はございませんでした/);
   assert.match(text, /成約した可能性が高い/);
-  assert.doesNotMatch(text, /成約を確認しました/);
+  assert.doesNotMatch(text, /成約を確認いたしました/);
 });
 
 test("自動ログインのリンクは会社と登録済み媒体の物件番号を指定する", () => {
@@ -156,12 +156,27 @@ test("競合の掲載終了と成約を区別し、比較できる場合だけ�
   const previous={checked:"2026-12-01",items:[row]};
   const compare=(items,checked="2026-12-15")=>draftComment([],{checked,items},previous,40000000,"2026-12-01");
   assert.match(compare([{...row,status:"sold"}]),/価格差/);
-  assert.match(compare([{...row,status:"sold"}]),/希少性/);
+  assert.match(compare([{...row,status:"sold"}]),/前回確認時より1件減り/);
   assert.doesNotMatch(compare([{...row,status:"ended"}]),/価格差|成約を確認/);
   assert.doesNotMatch(compare([{...row,status:"sold",price:50000000}]),/価格差/);
-  assert.doesNotMatch(compare([]),/希少性/);
-  assert.match(compare([row,{...row,id:"b"}]),/競争が強まる/);
-  assert.match(compare([],"2026-11-30"),/未確認/);
+  assert.doesNotMatch(compare([]),/前回確認時より1件減り/);
+  assert.match(compare([row,{...row,id:"b"}]),/前回確認時より販売中の物件が1件増えました/);
+  assert.doesNotMatch(compare([],"2026-11-30"),/販売中の物件|11月30日/);
+});
+
+test("売主様向けの文案は日付と記録済みの電話件数を担当者の言葉で伝える", () => {
+  const { draftComment, reportPrMedia } = model.exports;
+  const series = [{ medium: "suumo", channelStatus: "listed", summaries: [], days: [] }];
+  assert.equal(reportPrMedia(series), "SUUMO");
+  assert.equal(reportPrMedia(series, ""), "");
+  const text = draftComment(series, undefined, undefined, 0, "2026-12-14", { end: "2026-12-21", calls: 1, prMedia: "自社HP" });
+  assert.match(text, /お預かりしている物件の12月14日から12月21日まで/);
+  assert.match(text, /自社HPに掲載し/);
+  assert.match(text, /お電話でのお問い合わせを1件いただきました/);
+  assert.match(text, /私からご連絡いたします/);
+  assert.doesNotMatch(text, /SUUMO|未確認|計測|伝えましょう/);
+  assert.doesNotMatch(draftComment(series, undefined, undefined, 0, "2026-12-14"), /お電話での/);
+  assert.match(draftComment(series, undefined, undefined, 0, "2026-12-14", { calls: 0 }), /お問い合わせはございませんでした/);
 });
 
 test("入稿と最終編集の順序、媒体のURL、カードの契約状態",()=>{

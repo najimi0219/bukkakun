@@ -1,5 +1,5 @@
 import { PDFDocument } from "pdf-lib";
-import { competitionLines, daysInMetricReport, japanDay, media, metricNames, reportMediaSeries, reportMetricTotal, type BrokerageReport } from "./brokerage";
+import { competitionLines, daysInMetricReport, japanDay, media, metricNames, reportMediaSeries, reportMetricTotal, reportPrMedia, type BrokerageReport } from "./brokerage";
 import { blankReportForm, reportFormActivityFields } from "./brokerageReportForm";
 
 const dateFormatter = new Intl.DateTimeFormat("ja-JP-u-ca-japanese", {
@@ -146,14 +146,21 @@ export async function reportPdf(report: BrokerageReport) {
   }
 
   const categoryWidth = 82, labelWidth = 162, valueX = left + categoryWidth + labelWidth;
-  const posted = series.filter((row) => row.channelStatus === "listed" && row.medium !== "reins").map(({ medium }) => media[medium].name);
-  const activities = [
+  const otherChecks = reportFormActivityFields.map(([key, label]) => (form[key] ? "■ " : "□ ") + label).join("　・　");
+  const activityDetails: string[] = [];
+  const activityRows = [
     ["情報誌（紙）等", form.printAdvertisingDates],
-    ["PR媒体への掲示", posted.join("　／　")],
-    ["※その他", reportFormActivityFields.map(([key, label]) => (form[key] ? "■ " : "□ ") + label).join("　・　")],
-  ];
+    ["PR媒体への掲示", reportPrMedia(s.series, form.prMedia)],
+    ["その他", activity?.other ?? ""],
+  ].map(([label, value], index) => {
+    const prefix = index === 2 ? otherChecks : "";
+    const full = [prefix, value].filter(Boolean).join("　");
+    if (wrap(full, right - valueX - 16, 14).length <= 1) return [label, full];
+    activityDetails.push(label + "　" + value);
+    return [label, [prefix, "詳細は所見欄を参照"].filter(Boolean).join("　")];
+  });
   cell("販売活動状況", left, 633, categoryWidth, 84, "center", 12);
-  for (const [index, [label, value]] of activities.entries()) {
+  for (const [index, [label, value]] of activityRows.entries()) {
     cell(label, left + categoryWidth, 633 + index * 28, labelWidth, 28);
     cell(value, valueX, 633 + index * 28, right - valueX, 28);
   }
@@ -175,7 +182,8 @@ export async function reportPdf(report: BrokerageReport) {
 
   const notes = [
     activity?.comment,
-    activity?.other && "その他の活動　" + activity.other,
+    ...activityDetails,
+    activity?.inquiryNotes && "問い合わせの経過　" + activity.inquiryNotes,
     activity?.partnerInquiryNotes && "他社掲載経由の問い合わせ状況　" + activity.partnerInquiryNotes,
     activity?.ongoing && "前回からの継続案件　" + activity.ongoing,
   ].filter(Boolean).flatMap((value) => wrap(value!, width - 28, 14));
