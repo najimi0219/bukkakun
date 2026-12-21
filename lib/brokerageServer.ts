@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import {
+  applyManualReportCounts,
   blankActivity,
   draftComment,
   type Material,
@@ -31,7 +32,7 @@ import {
   type ReportSeries,
 } from "./brokerage";
 
-import { activityInput, faqInput, fileInput, graphInputs, partnerAdvertisingInput, reportFormInput, screenshot, workspacePatch } from "./brokerageInputs";
+import { activityInput, faqInput, fileInput, graphInputs, manualReportInput, partnerAdvertisingInput, reportFormInput, screenshot, workspacePatch } from "./brokerageInputs";
 import { blankReportForm } from "./brokerageReportForm";
 import {
   agentComment,
@@ -309,6 +310,18 @@ export async function getReport(
   return result as BrokerageReport;
 }
 
+async function existingDraft(db: DB, tenant: string, property: string, start: string, end: string) {
+  return checked(await db.from("brokerage_reports").select(reportFields)
+    .eq("tenant_id", tenant).eq("property_id", property).eq("period_start", start).eq("period_end", end)
+    .is("delivered_on", null).order("created_at", { ascending: false }).order("id").limit(1).maybeSingle()
+  ) as BrokerageReport | null;
+}
+
+function draftId(tenant: string, property: string, start: string, end: string) {
+  const value = createHash("sha256").update(JSON.stringify(["brokerage-report-draft", tenant, property, start, end])).digest("hex");
+  return [value.slice(0, 8), value.slice(8, 12), "8" + value.slice(13, 16), "8" + value.slice(17, 20), value.slice(20, 32)].join("-");
+}
+
 async function recordDaily(
   db: DB,
   tenant: string,
@@ -411,6 +424,7 @@ async function readListing(
   listing: Listing,
   period: ReturnType<typeof reportPeriod>,
   local?: Row,
+  refreshEnabled = true,
 ) {
   const graph: { image?: string; from?: string; to?: string } = {};
   let refresh: ReportSeries["refresh"];
@@ -437,8 +451,10 @@ async function readListing(
         graph.image = undefined;
       }
     }
-  } else {
+  } else if (refreshEnabled) {
     refresh = await refreshListing(db, tenant, property, listing, period, graph);
+  } else {
+    refresh = null;
   }
   const rows = listing.reference
     ? await pages<{ day: string; metric: Metric; value: number; source: string; observed_at: string }>((from, to) =>
@@ -698,16 +714,17 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
       if (draft.delivered_on || draft.revision !== body.revision)
         throw new BrokerageError("報告済みまたは別の編集があるため、履歴を開き直してください", 409);
       const changes = graphInputs(body.graphs);
+      const series = draft.snapshot.series.map((row) =>
+        row.medium !== "bukkenlink" && changes[row.medium] !== undefined
+          ? { ...row, screenshot: changes[row.medium] ?? undefined, screenshotFrom: changes[row.medium] === row.screenshot ? row.screenshotFrom : undefined, screenshotTo: changes[row.medium] === row.screenshot ? row.screenshotTo : undefined }
+          : row,
+      );
       const snapshot = {
         ...draft.snapshot,
         activity: activityInput(body.activity),
         form: body.form === undefined ? draft.snapshot.form : reportFormInput(body.form, today),
         pdfAt: body.pdf ? new Date().toISOString() : undefined,
-        series: draft.snapshot.series.map((row) =>
-          row.medium !== "bukkenlink" && changes[row.medium] !== undefined
-            ? { ...row, screenshot: changes[row.medium] ?? undefined, screenshotFrom: changes[row.medium] === row.screenshot ? row.screenshotFrom : undefined, screenshotTo: changes[row.medium] === row.screenshot ? row.screenshotTo : undefined }
-            : row,
-        ),
+        series: body.manualCounts === undefined ? series : applyManualReportCounts(series, manualReportInput(body.manualCounts)),
       };
       const result = checked(
         await db
@@ -727,6 +744,9 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
     case "preview-metrics":
     case "create-report": {
       const period = reportPeriod(property.last_report_on, property.reported_through, body.start, today);
+      const draftOnly = body.action === "create-report" && body.manual === true;
+      const draft = body.action === "create-report" ? await existingDraft(db, tenant, property.id, period.start, period.end) : null;
+      if (draft) return { report: draft, reused: true };
       const local = new Map<string, Row>();
       if (body.localMetrics !== undefined) {
         if (!Array.isArray(body.localMetrics) || body.localMetrics.length > 5) throw new BrokerageError("媒体の係数を確認してください");
@@ -745,7 +765,7 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
           .from("brokerage_agent_notes").select("manual").eq("tenant_id", tenant).eq("property_id", property.id)
           .is("inquiry_id", null).not("manual->partnerListing", "is", null)
           .gte("manual->>receivedOn", period.start).lte("manual->>receivedOn", period.end).order("id").range(from, to)),
-        ...property.listings.map((listing) => readListing(db, tenant, property.id, listing, period, local.get(listing.medium))),
+        ...property.listings.map((listing) => readListing(db, tenant, property.id, listing, period, local.get(listing.medium), !draftOnly)),
       ]);
       const history = await db
           .from("brokerage_reports")
@@ -805,10 +825,10 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
         return {
           report: { id: "preview", period_start: period.start, period_end: period.end, delivered_on: null, snapshot },
         };
-      const result = checked(
-        await db
+      const inserted = await db
           .from("brokerage_reports")
           .insert({
+            id: draftId(tenant, property.id, period.start, period.end),
             tenant_id: tenant,
             property_id: property.id,
             period_start: period.start,
@@ -818,9 +838,12 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
             snapshot,
           })
           .select(reportFields)
-          .single(),
-      );
-      return { report: result as BrokerageReport };
+          .single();
+      if (inserted.error?.code === "23505") {
+        const concurrent = await existingDraft(db, tenant, property.id, period.start, period.end);
+        if (concurrent) return { report: concurrent, reused: true };
+      }
+      return { report: checked(inserted) as BrokerageReport };
     }
     case "deliver-report": {
       const reportId = id(body.reportId);

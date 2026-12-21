@@ -5,6 +5,7 @@ import {
   competitorStatuses,
   defaultQuestions,
   isMedium,
+  normalizeCounts,
   mediumUrl,
   mandates,
   stages,
@@ -12,6 +13,7 @@ import {
   type Activity,
   type FaqItem,
   type Material,
+  type ManualReportCounts,
   type Medium,
   type PartnerAdvertising,
   type PartnerListing,
@@ -149,6 +151,15 @@ export function reportFormInput(value: unknown, today: string): ReportForm {
   for (const { key, max } of reportFormTextFields) form[key] = string(row[key], max, true);
   for (const [key] of reportFormActivityFields) form[key] = row[key] === true;
   return form;
+}
+export function manualReportInput(value: unknown): ManualReportCounts {
+  if (!value || typeof value !== "object" || Array.isArray(value)) fail("媒体別の手入力値を確認してください");
+  const entered: ManualReportCounts = {};
+  for (const [key, counts] of Object.entries(value)) {
+    if (!isMedium(key)) fail("媒体名を確認してください");
+    entered[key] = normalizeCounts(counts);
+  }
+  return entered;
 }
 export function partnerAdvertisingInput(value: unknown): Omit<PartnerAdvertising, "revision"> {
   if (!value || typeof value !== "object" || Array.isArray(value)) fail();

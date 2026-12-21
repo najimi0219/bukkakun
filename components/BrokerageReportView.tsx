@@ -14,8 +14,10 @@ import {
 } from "@/lib/brokerage";
 
 function MetricGraph({ series }: { series: ReportSeries }) {
-  const initial = series.summaries.find((row) => row.metric === "views")?.metric || series.summaries[0]?.metric;
-  const [metric, setMetric] = useState<Metric | undefined>(initial);
+  const choices = series.summaries.filter((row) => !row.manual);
+  const initial = choices.find((row) => row.metric === "views")?.metric || choices[0]?.metric;
+  const [selected, setMetric] = useState<Metric | undefined>(initial);
+  const metric = choices.some((row) => row.metric === selected) ? selected : initial;
   if (!metric) return null;
   const max = Math.max(1, ...series.days.map((row) => row.counts[metric] ?? 0));
   return (
@@ -29,7 +31,7 @@ function MetricGraph({ series }: { series: ReportSeries }) {
             value={metric}
             onChange={(event) => setMetric(event.target.value as Metric)}
           >
-            {series.summaries.map((row) => (
+            {choices.map((row) => (
               <option key={row.metric} value={row.metric}>
                 {metricNames[row.metric]}
               </option>
@@ -81,6 +83,7 @@ function MetricGraph({ series }: { series: ReportSeries }) {
 }
 
 function SeriesCard({ series, length }: { series: ReportSeries; length: number }) {
+  const hasManual = series.summaries.some((row) => row.manual);
   return (
     <section className="brokerage-report-section rounded-xl border border-slate-200 p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -113,7 +116,7 @@ function SeriesCard({ series, length }: { series: ReportSeries; length: number }
                   </th>
                   <td className="p-2 text-right font-semibold tabular-nums">{row.total.toLocaleString("ja-JP")}</td>
                   <td className="p-2 text-right tabular-nums">
-                    {row.measured}/{length}日
+                    {row.manual ? "手入力" : `${row.measured}/${length}日`}
                   </td>
                   <td className="p-2 text-right tabular-nums">{row.previous?.toLocaleString("ja-JP") ?? "比較なし"}</td>
                 </tr>
@@ -122,7 +125,7 @@ function SeriesCard({ series, length }: { series: ReportSeries; length: number }
           </table>
         </div>
       )}
-      {series.analysis.length > 0 && (
+      {!hasManual && series.analysis.length > 0 && (
         <ul className="mt-3 list-inside list-disc space-y-1 text-sm text-slate-700">
           {series.analysis.map((line) => (
             <li key={line}>{line}</li>

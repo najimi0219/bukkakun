@@ -13,6 +13,7 @@ const metrics = Object.keys(metricNames) as Metric[];
 function total(summary: ReportSeries["summaries"][number] | undefined, days: number) {
   if (!summary) return "未取得";
   const count = summary.total.toLocaleString("ja-JP");
+  if (summary.manual) return count + "（手入力）";
   return summary.measured === days ? count : `${count}（${summary.measured}/${days}日）`;
 }
 

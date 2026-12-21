@@ -374,6 +374,7 @@ export function BrokeragePropertyPanel({
   const [start, setStart] = useState(
     property.mandate_start && property.mandate_start <= japanDay() ? property.mandate_start : "",
   );
+  const startEdited = useRef(false);
   const [actual, setActual] = useState(japanDay());
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState({ error: "", status: "" });
@@ -408,7 +409,14 @@ export function BrokeragePropertyPanel({
       },
       controller.signal,
     )
-      .then((value) => setHistory(value.history))
+      .then((value) => {
+        setHistory(value.history);
+        if (!token && !property.last_report_on && !startEdited.current) {
+          const recentDraft = value.history.find((item) => !item.delivered_on && item.period_end === today);
+          if (recentDraft) setStart((current) =>
+            !current || current === property.mandate_start ? recentDraft.period_start : current);
+        }
+      })
       .catch((error) => {
         if (!controller.signal.aborted) setMessage({ error: error.message, status: "" });
       })
@@ -416,7 +424,7 @@ export function BrokeragePropertyPanel({
         if (!controller.signal.aborted) setHistoryLoading(false);
       });
     return () => controller.abort();
-  }, [property.id, tenantId, token]);
+  }, [property.id, property.last_report_on, property.mandate_start, tenantId, today, token]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -468,18 +476,35 @@ export function BrokeragePropertyPanel({
   const [dirty, setDirty] = useState(false);
   const [collecting, setCollecting] = useState(false);
   const [preview, setPreview] = useState<BrokerageReport | null>(null);
-  async function generate(metricsOnly: boolean) {
+  async function generate(metricsOnly: boolean, manual = false) {
     if (dirty) return setMessage({ error: "編集中の下書きを先に保存してください", status: "" });
     await work(
       async () => {
         if (last !== (property.last_report_on || "") || next !== (property.next_report_on || ""))
           throw new Error("変更した報告日を先に保存してください");
-        setCollecting(true);
+        if (!metricsOnly) {
+          const existing = history.find((draft) => !draft.delivered_on &&
+            draft.period_start === (startOn ?? start) && draft.period_end === today);
+          if (existing) {
+            setPreview(null);
+            if (report?.id === existing.id) {
+              reportArea.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+            } else {
+              const result = await request<{ report: BrokerageReport }>("report", { reportId: existing.id });
+              setReport(result.report);
+            }
+            return;
+          }
+        }
         let localMetrics: Awaited<ReturnType<typeof collectLocalMetrics>> | undefined;
-        try { localMetrics = staff ? undefined : await collectLocalMetrics(tenantId, property, start); }
-        finally { setCollecting(false); }
+        if (!staff && !manual) {
+          setCollecting(true);
+          try { localMetrics = await collectLocalMetrics(tenantId, property, start); }
+          finally { setCollecting(false); }
+        }
         const result = await request<{ report: BrokerageReport }>(metricsOnly ? "preview-metrics" : "create-report", {
           start,
+          manual,
           localMetrics,
         });
         if (metricsOnly) {
@@ -489,9 +514,9 @@ export function BrokeragePropertyPanel({
         }
         setPreview(null);
         setReport(result.report);
-        setHistory((items) => [result.report, ...items]);
+        setHistory((items) => [result.report, ...items.filter((item) => item.id !== result.report.id)]);
       },
-      metricsOnly ? "指標を集計しました" : "媒介報告書の下書きを作成しました",
+      metricsOnly ? "指標を集計しました" : "媒介報告書の下書きを開きました",
     );
   }
 
@@ -734,7 +759,10 @@ export function BrokeragePropertyPanel({
                     max={today}
                     value={start}
                     className="input mt-1"
-                    onChange={(event) => setStart(event.target.value)}
+                    onChange={(event) => {
+                      startEdited.current = true;
+                      setStart(event.target.value);
+                    }}
                   />
                 </label>
               ) : (
@@ -773,10 +801,15 @@ export function BrokeragePropertyPanel({
                 保存済みの競合情報と最新の反響指標を使い、編集可能な素案を作ります。
               </p>
             </div>
-            <button className="btn-primary" disabled={busy || reportedToday} onClick={() => void generate(false)}>
-              <FileText size={16} />
-              媒介報告書を作成
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button className="btn-primary" disabled={busy || reportedToday} onClick={() => void generate(false)}>
+                <FileText size={16} />
+                媒介報告書を作成
+              </button>
+              <button className="btn-secondary" disabled={busy || reportedToday} onClick={() => void generate(false, true)}>
+                手入力で作成・編集
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -795,6 +828,9 @@ export function BrokeragePropertyPanel({
       </div>
       {report && (
         <div ref={reportArea} className="space-y-4">
+          {!shared && !report.delivered_on && (
+            <ReportEditor key={"editor" + report.id} report={report} scope={scope} onSaved={setReport} onDirty={setDirty} />
+          )}
           <BrokerageReportView
             key={report.id}
             report={report}
@@ -802,9 +838,6 @@ export function BrokeragePropertyPanel({
               if (!dirty || confirm("未保存の変更を破棄しますか？")) setReport(null);
             }}
           />
-          {!shared && !report.delivered_on && (
-            <ReportEditor key={"editor" + report.id} report={report} scope={scope} onSaved={setReport} onDirty={setDirty} />
-          )}
           {!shared && !report.delivered_on && (
             <form
               className="brokerage-print-hide flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 p-4"

@@ -1,9 +1,10 @@
 "use client";
 import { useState, useEffect } from "react";
-import { blankActivity, media, type BrokerageReport } from "@/lib/brokerage";
+import { blankActivity, manualReportCounts, media, type BrokerageReport } from "@/lib/brokerage";
 import { blankReportForm, reportFormActivityFields, reportFormTextFields } from "@/lib/brokerageReportForm";
 import { brokerageRequest } from "./brokerageClient";
 import { graphImage } from "./BrokerageFiles";
+import { ReportMediaInputs } from "./ReportMediaInputs";
 export function ReportEditor({
   report,
   scope,
@@ -17,13 +18,15 @@ export function ReportEditor({
 }) {
   const [a, set] = useState(report.snapshot.activity ?? blankActivity);
   const [form, setForm] = useState(report.snapshot.form ?? blankReportForm);
+  const [mediaCounts, setMediaCounts] = useState(() => manualReportCounts(report.snapshot.series));
   const [graphs, setGraphs] = useState<Record<string, string | null>>({});
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState(""),
     [error, setError] = useState("");
   const dirty =
     Object.keys(graphs).length > 0 || JSON.stringify(a) !== JSON.stringify(report.snapshot.activity ?? blankActivity) ||
-    JSON.stringify(form) !== JSON.stringify(report.snapshot.form ?? blankReportForm);
+    JSON.stringify(form) !== JSON.stringify(report.snapshot.form ?? blankReportForm) ||
+    JSON.stringify(mediaCounts) !== JSON.stringify(manualReportCounts(report.snapshot.series));
   useEffect(() => {
     onDirty(dirty || busy);
     return () => onDirty(false);
@@ -48,12 +51,14 @@ export function ReportEditor({
         revision: report.revision,
         activity: a,
         form,
+        manualCounts: mediaCounts,
         graphs,
         pdf,
       });
       onSaved(result.report);
       set(result.report.snapshot.activity!);
       setForm(result.report.snapshot.form ?? blankReportForm);
+      setMediaCounts(manualReportCounts(result.report.snapshot.series));
       setGraphs({});
       if (pdf) await (await import("@/lib/brokeragePdf")).downloadReport(result.report);
       setMessage(pdf ? "PDFを作成しました。売主への報告後に報告済みとして記録してください。" : "下書きを保存しました");
@@ -85,6 +90,7 @@ export function ReportEditor({
       <p className="text-xs text-slate-600">
         報告済みにすると会社の閲覧画面にも表示されます。画像に個人情報や他の物件が含まれていないか確認してください。
       </p>
+      <ReportMediaInputs series={report.snapshot.series} entered={mediaCounts} onChange={setMediaCounts} />
       <details className="rounded-lg bg-white p-3">
         <summary className="cursor-pointer text-sm font-semibold">帳票の宛名・会社情報・レインズ登録</summary>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">

@@ -214,7 +214,7 @@ export async function reportPdf(report: BrokerageReport) {
   }
 
   const graphs = s.series.filter((row) => row.medium !== "bukkenlink" &&
-    (row.screenshot || (row.summaries.length && row.days.length > 1)));
+    (row.screenshot || (row.summaries.some((summary) => !summary.manual) && row.days.length > 1)));
   let pendingGraph = false;
   for (const [index, row] of graphs.entries()) {
     const panelWidth = (width - 14) / 2;
@@ -232,7 +232,8 @@ export async function reportPdf(report: BrokerageReport) {
         // A legacy image may not decode. The stored readings can still be plotted.
       }
     }
-    const metric = row.summaries.find(({ metric }) => metric === "views")?.metric ?? row.summaries[0]?.metric;
+    const automatic = row.summaries.filter((summary) => !summary.manual);
+    const metric = automatic.find(({ metric }) => metric === "views")?.metric ?? automatic[0]?.metric;
     text(mediumName(row) + (chart ? "　反響画面" : metric ? "　" + metricNames[metric] : ""), panelX + 10, y + 16, 14, "left", true);
     if (chart) {
       const scale = Math.min((panelWidth - 20) / chart.width, 118 / chart.height);
@@ -282,7 +283,8 @@ export async function reportPdf(report: BrokerageReport) {
       const before = appendixPage;
       await reserve(46);
       if (appendixPage !== before) draw(head, true);
-      draw([name, metricNames[summary.metric], number(summary.total), number(summary.previous), summary.measured + "/" + length + "日"]);
+      draw([name, metricNames[summary.metric], number(summary.total), number(summary.previous),
+        summary.manual ? "手入力" : summary.measured + "/" + length + "日"]);
     }
     y += 7;
     await appendText("未取得の数値は空欄。グラフは日別値、反響画面は媒体の集計画面です。");

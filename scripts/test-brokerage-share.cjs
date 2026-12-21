@@ -81,6 +81,7 @@ function fakeDb(tables) {
     const query = {
       select(value) { if (mode === "select") columns = value; return query; },
       eq(key, value) { filters.push((row) => row[key] === value); return query; },
+      is(key, value) { filters.push((row) => row[key] === value); return query; },
       match(values) { for (const [key, value] of Object.entries(values)) query.eq(key, value); return query; },
       gt(key, value) { filters.push((row) => row[key] > value); return query; },
       not(key) { filters.push((row) => row[key] !== null && row[key] !== undefined); return query; },
@@ -293,4 +294,31 @@ test("業務処理状況報告書は電話の未記録とゼロを維持し、�
   assert.equal(saved.recipient, "受取人様");
   assert.throws(() => reportFormInput({ ...blankReportForm, number: 0 }, today));
   assert.throws(() => reportFormInput({ ...blankReportForm, registryDate: "2026-12-22" }, today));
+});
+
+test("媒体の手入力はゼロも保存し、消すと取得済みの合計を復元する", async () => {
+  const { blankActivity, japanDay } = require("../lib/brokerage.ts");
+  const day = japanDay();
+  const automatic = { metric: "views", total: 7, measured: 1, previous: 5 };
+  const source = { medium: "suumo", reference: "20313021", days: [{ day, counts: { views: 7 } }],
+    summaries: [automatic], sources: [], channelStatus: "listed", checkedOn: day, refresh: "取得済み", analysis: [] };
+  const tables = seed();
+  tables.brokerage_reports.push({
+    id: inquiry, tenant_id: tenant, property_id: open, period_start: day, period_end: day, delivered_on: null,
+    revision: 0, snapshot: { series: [source], activity: blankActivity },
+  });
+  const db = fakeDb(tables);
+  const draft = await server.propertyAction(db, tenant, { action: "create-report", propertyId: open, start: day, manual: true });
+  assert.equal(draft.reused, true);
+  assert.equal(draft.report.id, inquiry);
+  assert.equal(tables.brokerage_reports.length, 1);
+  const request = { action: "save-report", propertyId: open, reportId: inquiry, revision: 0, activity: blankActivity };
+  const saved = await server.propertyAction(db, tenant, { ...request, manualCounts: { suumo: { views: 0 }, homes: { inquiries: 6 } } });
+  const [suumo, homes] = saved.report.snapshot.series;
+  assert.deepEqual(suumo.summaries[0], { metric: "views", total: 0, measured: 0, previous: null, manual: true });
+  assert.deepEqual(suumo.days, source.days);
+  assert.equal(homes.summaries[0].total, 6);
+  await assert.rejects(server.propertyAction(db, tenant, { ...request, revision: 1, manualCounts: { homes: { views: -1 } } }), /整数/);
+  const reset = await server.propertyAction(db, tenant, { ...request, revision: 1, manualCounts: {} });
+  assert.deepEqual(reset.report.snapshot.series.map((row) => row.summaries), [[automatic]]);
 });

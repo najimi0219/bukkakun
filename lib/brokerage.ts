@@ -47,6 +47,7 @@ export function partnerMediumName(medium: PartnerListing["medium"]) {
 export type Metric = keyof typeof metricNames;
 export type Source = Medium | "bukkenlink";
 export type Counts = Partial<Record<Metric, number>>;
+export type ManualReportCounts = Partial<Record<Medium, Counts>>;
 export type ListingStatus = keyof typeof listingStatuses;
 export interface Listing {
   medium: Medium;
@@ -124,7 +125,8 @@ export interface ReportSeries {
   medium: Source;
   reference?: string | null;
   days: { day: string; counts: Counts }[];
-  summaries: { metric: Metric; total: number; measured: number; previous: number | null }[];
+  summaries: { metric: Metric; total: number; measured: number; previous: number | null; manual?: true }[];
+  automaticSummaries?: ReportSeries["summaries"];
   sources: string[];
   observedAt: string | null;
   channelStatus: ListingStatus | null;
@@ -155,6 +157,39 @@ export interface BrokerageReport {
     createdAt: string;
     series: ReportSeries[];
   };
+}
+export function manualReportCounts(series: ReportSeries[]): ManualReportCounts {
+  return Object.fromEntries(series.flatMap((row) => {
+    if (row.medium === "bukkenlink") return [];
+    const entered = row.summaries.filter((value) => value.manual);
+    return entered.length ? [[row.medium, Object.fromEntries(entered.map(({ metric, total }) => [metric, total]))]] : [];
+  }));
+}
+
+/** Keep the downloaded daily history and its totals so clearing an override restores them. */
+export function applyManualReportCounts(series: ReportSeries[], entered: ManualReportCounts): ReportSeries[] {
+  const updated = series.map((row) => {
+    if (row.medium === "bukkenlink") return row;
+    const { automaticSummaries, ...other } = row;
+    const automatic = automaticSummaries ?? row.summaries;
+    const supplied = Object.entries(entered[row.medium] ?? {}) as [Metric, number][];
+    if (!supplied.length) return { ...other, summaries: automatic };
+    const summaries = new Map(automatic.map((reading) => [reading.metric, reading]));
+    for (const [metric, total] of supplied)
+      summaries.set(metric, { metric, total, measured: 0, previous: null, manual: true });
+    return { ...other, automaticSummaries: automatic, summaries: [...summaries.values()] };
+  });
+  for (const medium of Object.keys(entered) as Medium[]) {
+    if (updated.some((row) => row.medium === medium)) continue;
+    const summaries = (Object.entries(entered[medium] ?? {}) as [Metric, number][]).map(([metric, total]) =>
+      ({ metric, total, measured: 0, previous: null, manual: true as const }));
+    if (summaries.length) updated.push({
+      medium, days: [], summaries, automaticSummaries: [], sources: [], observedAt: null,
+      channelStatus: null, checkedOn: null, refresh: null, analysis: [],
+    });
+  }
+  return updated.filter((row) => row.medium === "bukkenlink" || row.days.length || row.channelStatus ||
+    row.summaries.length || row.screenshot);
 }
 export type ManagementData = {
   company: Company;
