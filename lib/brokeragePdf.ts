@@ -213,7 +213,8 @@ export async function reportPdf(report: BrokerageReport) {
     }
   }
 
-  const graphs = s.series.filter((row) => row.screenshot || (row.summaries.length && row.days.length > 1));
+  const graphs = s.series.filter((row) => row.medium !== "bukkenlink" &&
+    (row.screenshot || (row.summaries.length && row.days.length > 1)));
   let pendingGraph = false;
   for (const [index, row] of graphs.entries()) {
     const panelWidth = (width - 14) / 2;

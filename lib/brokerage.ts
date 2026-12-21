@@ -567,6 +567,12 @@ export function draftComment(
   start: string,
 ) {
   const lines: string[] = [];
+  const greeting = "お世話になっております。本物件の販売活動についてご報告いたします。";
+  const closing = "今後も、お問い合わせや競合物件の状況を確認し、反響を見ながら掲載内容の見直しを進めてまいります。引き続き、どうぞよろしくお願い申し上げます。";
+  const posted = series.flatMap(({ medium, channelStatus }) =>
+    medium !== "bukkenlink" && channelStatus === "listed" ? [media[medium].name] : []);
+  const introduction = posted.length ? "掲載中の媒体は" + posted.join("、") + "です。" : "";
+  const render = () => [greeting, introduction, lines.join("\n"), closing].filter(Boolean).join("\n\n");
   const consumerMedia = series.filter(({ medium }) => medium !== "reins" && medium !== "bukkenlink");
   const comparable = consumerMedia.flatMap((row) => row.summaries.filter((entry) =>
     entry.metric === "views" && entry.measured === row.days.length && entry.previous !== null));
@@ -585,7 +591,7 @@ export function draftComment(
   }
   if (!current?.checked || current.checked < start) {
     lines.push("この期間の競合状況は未確認です。");
-    return lines.join("\n");
+    return render();
   }
   const active = current.items.filter((item) => item.status === "active");
   lines.push(current.checked + "時点で、確認した競合のうち販売中は" + active.length + "件です。");
@@ -618,7 +624,7 @@ export function draftComment(
     if (delta < 0 && old.every((o) => current.items.some((i) => i.id === o.id)))
       lines.push("販売中が前回より" + -delta + "件減り、類似物件の希少性が高まっている可能性があります。");
   }
-  return lines.join("\n");
+  return render();
 }
 
 export function competitionLines(input: Competition) {
