@@ -1,175 +1,310 @@
 import { PDFDocument } from "pdf-lib";
-import { competitionLines, media, metricNames, type BrokerageReport, yen, japanDay } from "./brokerage";
+import { competitionLines, japanDay, media, metricNames, type BrokerageReport, type ReportSeries } from "./brokerage";
+import { blankReportForm, reportFormActivityFields } from "./brokerageReportForm";
 
-// Keep Japanese glyphs on the device. Each A4 page is drawn at twice the layout resolution.
-export async function downloadReport(report: BrokerageReport) {
+const dateFormatter = new Intl.DateTimeFormat("ja-JP-u-ca-japanese", {
+  era: "long", year: "numeric", month: "numeric", day: "numeric", timeZone: "Asia/Tokyo",
+});
+function japaneseDate(day: string) {
+  if (!day) return "";
+  const parts = dateFormatter.formatToParts(new Date(day + "T00:00:00+09:00"));
+  const value = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? "";
+  return value("era") + " " + value("year") + " 年 " + value("month") + " 月 " + value("day") + " 日";
+}
+const number = (value: number | null | undefined) => value?.toLocaleString("ja-JP") ?? "";
+const count = (value: number | null | undefined) => value == null ? "" : number(value) + " 件";
+const mediumName = (row: ReportSeries) => row.medium === "bukkenlink" ? "BukkenLink" : media[row.medium].name;
+const left = 59, right = 783, width = right - left;
+
+// The Japanese font is rendered on the device before the A4 page is embedded in the PDF.
+export async function reportPdf(report: BrokerageReport) {
   await document.fonts.ready;
-  const pdf = await PDFDocument.create();
-  const { snapshot: s } = report;
-  pdf.setTitle("媒介報告書　" + s.property);
-  pdf.setAuthor(s.company);
-  const c = document.createElement("canvas");
-  c.width = 1684;
-  c.height = 2382;
-  const g = c.getContext("2d")!;
+  const s = report.snapshot;
+  const form = s.form ?? blankReportForm;
+  const activity = s.activity;
+  const created = japanDay(new Date(s.pdfAt || s.createdAt));
+  const reportDay = report.delivered_on || created;
+  const canvas = document.createElement("canvas");
+  canvas.width = 1684;
+  canvas.height = 2382;
+  const g = canvas.getContext("2d")!;
   g.scale(2, 2);
-  const ink = "#132e3a",
-    green = "#006659",
-    muted = "#45616c";
-  let y = 0,
-    page = 0;
-  const pages: string[] = [];
-  const font = (size: number, bold = false) => {
+  const pdf = await PDFDocument.create();
+  pdf.setTitle("業務処理状況報告書　" + s.property);
+  pdf.setAuthor(s.company);
+
+  function font(size: number, bold = false) {
     g.font = (bold ? "bold " : "") + size + 'px "Yu Gothic","Meiryo","Hiragino Sans",sans-serif';
-  };
-  function label(text: string, x: number, top: number, size: number, color = ink, bold = false, max = 710) {
+  }
+  function text(value: string, x: number, y: number, size = 15,
+    align: CanvasTextAlign = "left", bold = false, max = width, color = "#151515") {
     font(size, bold);
     g.fillStyle = color;
-    g.fillText(text, x, top, max);
+    g.textAlign = align;
+    g.textBaseline = "middle";
+    g.fillText(value, x, y, Math.max(1, max));
   }
-  function begin() {
-    if (page) pages.push(c.toDataURL("image/jpeg", 0.94));
-    page++;
+  function line(x1: number, y1: number, x2: number, y2: number, color = "#333") {
+    g.strokeStyle = color;
+    g.lineWidth = 1;
+    g.beginPath();
+    g.moveTo(x1, y1);
+    g.lineTo(x2, y2);
+    g.stroke();
+  }
+  function box(x: number, y: number, w: number, h: number) {
+    g.strokeStyle = "#333";
+    g.lineWidth = 0.9;
+    g.strokeRect(x, y, w, h);
+  }
+  function cell(value: string, x: number, y: number, w: number, h: number,
+    align: CanvasTextAlign = "left", size = 14, bold = false) {
+    box(x, y, w, h);
+    text(value, align === "center" ? x + w / 2 : align === "right" ? x + w - 8 : x + 8,
+      y + h / 2, size, align, bold, w - 16);
+  }
+  function wrap(value: string, max: number, size: number) {
+    font(size);
+    return value.replace(/\r/g, "").split("\n").flatMap((paragraph) => {
+      const lines: string[] = [];
+      let current = "";
+      for (const char of paragraph) {
+        if (current && g.measureText(current + char).width > max) {
+          lines.push(current);
+          current = "";
+        }
+        current += char;
+      }
+      return [...lines, current];
+    });
+  }
+  function clear() {
     g.fillStyle = "white";
     g.fillRect(0, 0, 842, 1191);
-    g.fillStyle = green;
-    g.fillRect(60, 42, 722, 4);
-    label(s.company, 60, 76, 16, green, true, 410);
-    label(report.period_start + "   —   " + report.period_end, 535, 76, 16, muted);
-    label("媒介報告書　／　" + s.property, 60, 1149, 14, muted, false, 600);
-    label(String(page).padStart(2, "0"), 750, 1149, 14, muted);
-    y = 106;
   }
-  function space(h: number) {
-    if (y + h > 1110) begin();
+  function emit() {
+    const bytes = canvas.toDataURL("image/jpeg", 0.95);
+    return pdf.embedJpg(bytes).then((image) =>
+      pdf.addPage([595.28, 841.89]).drawImage(image, { x: 0, y: 0, width: 595.28, height: 841.89 }));
   }
-  function paragraph(text: string, size = 16, color = ink, bold = false) {
-    for (const part of text.split("\n")) {
-      let line = "";
-      const flush = () => {
-        space(size + 10);
-        label(line, 60, y + size, size, color, bold);
-        y += size + 10;
-        line = "";
-      };
-      font(size, bold);
-      for (const char of part) {
-        if (g.measureText(line + char).width > 716) {
-          flush();
-          font(size, bold);
-        }
-        line += char;
-      }
-      flush();
+
+  clear();
+  text(japaneseDate(reportDay), right, 65, 18, "right");
+  text(form.recipient, left, 119, 22, "left", false, 540);
+  line(left, 136, left + 440, 136, "#656565");
+  text("No.", right - 127, 121);
+  text(number(form.number), right - 5, 121, 18, "right");
+  line(right - 86, 136, right, 136);
+  text("業務処理状況報告書", 421, 186, 42, "center", true);
+
+  const greeting = [
+    "当社をご利用いただき厚く御礼申し上げます。",
+    "先にご依頼を承りました物件につきまして、その後の経過及び販売活動状況をご報告申し上げます。",
+    ...(s.mandateKind === "専属専任媒介" || s.mandateKind === "専任媒介"
+      ? ["この報告書は、媒介契約にもとづく当社の業務処理状況をお伝えするものです。"] : []),
+    "ご依頼物件の契約が成立するよう努めてまいります。売却条件の変更やご相談がございましたら、お気軽にご連絡ください。",
+  ];
+  let y = 235;
+  for (const paragraph of greeting) {
+    for (const entry of wrap(paragraph, width - 14, 14)) {
+      text(entry, left + 10, y, 14);
+      y += 20;
     }
-    y += 4;
   }
-  function heading(text: string, reserve = 60) {
-    space(54 + reserve);
-    y += 10;
-    g.fillStyle = "#e6f4f0";
-    g.fillRect(60, y, 722, 36);
-    label(text, 74, y + 25, 18, green, true, 680);
-    y += 47;
+  y = 341;
+  for (const [label, value] of [
+    ["商号（名称）", s.company], ["所在地", form.companyAddress],
+    ["代表者名", form.representative], ["担当者名", form.agent], ["電話番号", form.phone],
+  ]) {
+    text(label, 327, y, 15, "center");
+    text("：", 392, y, 15);
+    text(value.replace(/\n/g, " "), 412, y, 15, "left", false, right - 412);
+    y += 23;
   }
-  begin();
-  paragraph("媒介報告書", 32, ink, true);
-  paragraph(s.property + (s.price ? "　" + yen(s.price) : ""), 21, green, true);
-  paragraph(s.address, 15, muted);
-  paragraph(
-    "作成日　" + japanDay(new Date(s.pdfAt || s.createdAt)) + "　　 次回報告予定　" + (s.nextReportOn || "未定"),
-    15,
-    muted,
-  );
-  const a = s.activity;
-  if (a) {
-    heading("販売活動のご報告");
-    paragraph(
-      "電話反響　" +
-        (a.calls ?? "未記録") +
-        "　　 個別メール　" +
-        (a.emails ?? "未記録") +
-        "　　 案内　" +
-        (a.tours ?? "未記録"),
-      17,
-      green,
-      true,
-    );
-    if (a.comment) paragraph(a.comment);
-    if (a.other) paragraph("その他の活動　" + a.other);
-    if (a.ongoing) paragraph("前回からの継続案件　" + a.ongoing);
-    paragraph("他社掲載経由の問い合わせ状況　" + (a.partnerInquiryCount == null ? "件数未記録" : a.partnerInquiryCount + "件"), 15, green, true);
-    if (a.partnerInquiryNotes) paragraph(a.partnerInquiryNotes, 15);
+  text("報告対象期間　" + report.period_start + " ～ " + report.period_end, left, 470, 13);
+  text(s.nextReportOn ? "次回報告予定　" + s.nextReportOn : "", right, 470, 13, "right");
+
+  const propertyWidth = 511, priceWidth = width - propertyWidth;
+  cell("ご 依 頼 の 物 件", left, 489, propertyWidth, 29, "center");
+  cell("媒 介 依 頼 価 格", left + propertyWidth, 489, priceWidth, 29, "center");
+  cell("物件名", left, 518, 74, 29, "center");
+  cell(s.property, left + 74, 518, propertyWidth - 74, 29);
+  cell("所在地", left, 547, 74, 28, "center");
+  cell(s.address, left + 74, 547, propertyWidth - 74, 28);
+  cell(s.price ? number(s.price) + " 円" : "", left + propertyWidth, 518, priceWidth, 57, "right", 22);
+
+  const registry = [
+    ["登録指定流通機構名", form.registryName, 275],
+    ["登録年月日", japaneseDate(form.registryDate), 236],
+    ["登録物件番号", form.registryNumber ? "No.  " + form.registryNumber : "", 213],
+  ] as const;
+  let x = left;
+  for (const [label, value, w] of registry) {
+    cell(label, x, 575, w, 28, "center");
+    cell(value, x, 603, w, 30, "center");
+    x += w;
+  }
+
+  const categoryWidth = 82, labelWidth = 162, valueX = left + categoryWidth + labelWidth;
+  const posted = s.series.filter((row) => row.channelStatus === "listed" && row.medium !== "reins").map(mediumName);
+  const activities = [
+    ["情報誌（紙）等", form.printAdvertisingDates],
+    ["PR媒体への掲示", posted.join("　／　")],
+    ["※その他", reportFormActivityFields.map(([key, label]) => (form[key] ? "■ " : "□ ") + label).join("　・　")],
+  ];
+  cell("販売活動状況", left, 633, categoryWidth, 84, "center", 12);
+  for (const [index, [label, value]] of activities.entries()) {
+    cell(label, left + categoryWidth, 633 + index * 28, labelWidth, 28);
+    cell(value, valueX, 633 + index * 28, right - valueX, 28);
+  }
+
+  const inquiries = [
+    ["顧客電話", count(form.customerCalls)],
+    ["業者電話", count(form.agentCalls)],
+    ["現地案内", count(activity?.tours)],
+    ["他社掲載経由", count(activity?.partnerInquiryCount)],
+    ["電話反響合計　 " + count(activity?.calls), "個別メール　 " + count(activity?.emails)],
+  ];
+  cell("折衝状況", left, 717, categoryWidth, 130, "center", 12);
+  cell("問合せ状況", left + categoryWidth, 717, labelWidth, 130, "center");
+  for (const [index, [label, value]] of inquiries.entries()) {
+    const rowY = 717 + index * 26;
+    cell(label, valueX, rowY, 203, 26);
+    cell(value, valueX + 203, rowY, right - valueX - 203, 26);
+  }
+
+  const notes = [
+    activity?.comment,
+    activity?.other && "その他の活動　" + activity.other,
+    activity?.partnerInquiryNotes && "他社掲載経由の問い合わせ状況　" + activity.partnerInquiryNotes,
+    activity?.ongoing && "前回からの継続案件　" + activity.ongoing,
+  ].filter(Boolean).flatMap((value) => wrap(value!, width - 28, 14));
+  cell("当社所見及び交渉経過連絡欄", left, 847, width, 29, "left", 15, true);
+  box(left, 876, width, 260);
+  const bodyLines = notes.length > 14 ? 13 : 14;
+  notes.slice(0, bodyLines).forEach((note, index) => text(note, left + 12, 892 + index * 17, 14));
+  const overflow = notes.slice(bodyLines);
+  if (overflow.length) text("所見の続きは添付資料を参照", right - 12, 1118, 13, "right");
+  text("※該当する活動を■で表示しています。", left, 1154, 11);
+  await emit();
+
+  let appendixPage = 0;
+  function appendix() {
+    clear();
+    appendixPage++;
+    text("添付資料　販売活動の反響と参考情報", left, 60, 27, "left", true);
+    text(s.property + "　｜　" + report.period_start + " ～ " + report.period_end, left, 95);
+    line(left, 116, right, 116);
+    text(String(appendixPage + 1), right, 1149, 13, "right");
+    y = 134;
+  }
+  async function reserve(h: number) {
+    if (!appendixPage) appendix();
+    if (y + h > 1119) {
+      await emit();
+      appendix();
+    }
+  }
+  async function appendText(value: string, bold = false) {
+    for (const row of wrap(value, width - 6, 14)) {
+      await reserve(21);
+      text(row, left + 3, y + 9, 14, "left", bold);
+      y += 21;
+    }
+  }
+
+  const graphs = s.series.filter((row) => row.screenshot || (row.summaries.length && row.days.length > 1));
+  let pendingGraph = false;
+  for (const [index, row] of graphs.entries()) {
+    const panelWidth = (width - 14) / 2;
+    const panelX = left + (index % 2) * (panelWidth + 14);
+    if (index % 2 === 0) await reserve(185);
+    box(panelX, y, panelWidth, 170);
+    let chart: HTMLImageElement | undefined;
+    if (row.screenshot) {
+      const image = new Image();
+      image.src = row.screenshot;
+      try {
+        await image.decode();
+        chart = image;
+      } catch {
+        // A legacy image may not decode. The stored readings can still be plotted.
+      }
+    }
+    const metric = row.summaries.find(({ metric }) => metric === "views")?.metric ?? row.summaries[0]?.metric;
+    text(mediumName(row) + (chart ? "　反響画面" : metric ? "　" + metricNames[metric] : ""), panelX + 10, y + 16, 14, "left", true);
+    if (chart) {
+      const scale = Math.min((panelWidth - 20) / chart.width, 118 / chart.height);
+      g.drawImage(chart, panelX + (panelWidth - chart.width * scale) / 2, y + 29, chart.width * scale, chart.height * scale);
+      if (row.screenshotFrom && row.screenshotTo)
+        text(row.screenshotFrom + " ～ " + row.screenshotTo, panelX + 10, y + 157, 11);
+    } else if (metric) {
+      const peak = Math.max(1, ...row.days.map((day) => day.counts[metric] ?? 0));
+      const origin = panelX + 10, plotWidth = panelWidth - 20, step = plotWidth / row.days.length;
+      const bottom = y + 134;
+      line(origin, bottom, origin + plotWidth, bottom, "#777");
+      row.days.forEach((day, dayIndex) => {
+        const value = day.counts[metric];
+        const h = value === undefined ? 0 : Math.max(2, value * 87 / peak);
+        const barWidth = Math.min(25, step * 0.66);
+        const barX = origin + (dayIndex + 0.5) * step;
+        g.fillStyle = "#155e58";
+        if (h) g.fillRect(barX - barWidth / 2, bottom - h, barWidth, h);
+        if (value !== undefined && row.days.length <= 13) text(number(value), barX, bottom - h - 8, 11, "center");
+      });
+      text(row.days[0]?.day ?? "", origin, y + 153, 11);
+      text(row.days.at(-1)?.day ?? "", origin + plotWidth, y + 153, 11, "right");
+    }
+    pendingGraph = index % 2 === 0;
+    if (!pendingGraph) y += 185;
+  }
+  if (pendingGraph) y += 185;
+
+  const summaries = s.series.flatMap((row) => row.summaries.map((summary) => ({
+    name: mediumName(row), summary, length: row.days.length,
+  })));
+  if (summaries.length) {
+    const widths = [162, 167, 122, 123, 150];
+    const draw = (values: string[], heading = false) => {
+      let start = left;
+      values.forEach((value, index) => {
+        cell(value, start, y, widths[index], 23, index > 1 && !heading ? "right" : "left", 13, heading);
+        start += widths[index];
+      });
+      y += 23;
+    };
+    await reserve(70);
+    await appendText("媒体別の反響実績", true);
+    const head = ["媒体", "指標", "今回", "直前同日数", "取得日数"];
+    draw(head, true);
+    for (const { name, summary, length } of summaries) {
+      const before = appendixPage;
+      await reserve(46);
+      if (appendixPage !== before) draw(head, true);
+      draw([name, metricNames[summary.metric], number(summary.total), number(summary.previous), summary.measured + "/" + length + "日"]);
+    }
+    y += 7;
+    await appendText("未取得の数値は空欄。グラフは日別値、反響画面は媒体の集計画面です。");
+  }
+  if (overflow.length) {
+    await reserve(50);
+    await appendText("当社所見及び交渉経過連絡欄（続き）", true);
+    for (const entry of overflow) await appendText(entry);
   }
   if (s.competition?.checked) {
-    heading("競合物件　／　" + s.competition.checked + " 確認");
-    for (const line of competitionLines(s.competition)) paragraph(line, 15);
+    await reserve(50);
+    await appendText("競合物件　" + s.competition.checked + " 確認", true);
+    for (const entry of competitionLines(s.competition)) await appendText(entry);
   }
-  for (const row of s.series) {
-    const title = row.medium === "bukkenlink" ? "BukkenLinkへのお問い合わせ" : media[row.medium].name;
-    heading(title, row.summaries.length * 29 + 90);
-    if (row.summaries.length) {
-      const columns = (cells: string[], header = false) => {
-        space(29);
-        cells.forEach((val, i) =>
-          label(val, [68, 300, 470, 628][i], y + 19, header ? 14 : 16, header ? muted : ink, !header, 148),
-        );
-        g.fillStyle = "#dfe9e8";
-        g.fillRect(60, y + 26, 722, 1);
-        y += 29;
-      };
-      columns(["指標", "期間合計", "取得日数", "直前同日数"], true);
-      row.summaries.forEach((r) =>
-        columns([
-          metricNames[r.metric],
-          r.total.toLocaleString("ja-JP"),
-          r.measured + " / " + row.days.length + "日",
-          r.previous?.toLocaleString("ja-JP") ?? "比較なし",
-        ]),
-      );
-      y += 7;
-    }
-    row.analysis.forEach((line) => paragraph(line, 14, muted));
-    if (row.screenshot) {
-      const img = new Image();
-      img.src = row.screenshot;
-      await img.decode();
-      const scale = Math.min(720 / img.width, 410 / img.height);
-      space(img.height * scale + 46);
-      paragraph(title + "　反響画面" + (row.screenshotFrom && row.screenshotTo ? `　${row.screenshotFrom} ～ ${row.screenshotTo}` : ""), 14, green, true);
-      g.drawImage(img, 60, y, img.width * scale, img.height * scale);
-      y += img.height * scale + 12;
-    } else if (row.days.length > 1 && row.summaries.length) {
-      const metric = row.summaries.find((r) => r.metric === "views")?.metric || row.summaries[0].metric;
-      const peak = Math.max(1, ...row.days.map((d) => d.counts[metric] ?? 0));
-      space(168);
-      paragraph(title + "　" + metricNames[metric] + "の日別推移（灰色は未取得）", 14, green, true);
-      y += 16;
-      const w = 716 / row.days.length;
-      row.days.forEach((d, i) => {
-        const value = d.counts[metric];
-        g.fillStyle = value === undefined ? "#d6dee2" : green;
-        const h = value === undefined ? 74 : Math.max(1, (74 * value) / peak);
-        const width = Math.min(w * 0.82, 64),
-          x = 60 + (i + 0.5) * w - width / 2;
-        g.fillRect(x, y + 74 - h, width, h);
-        if (row.days.length <= 15 && value !== undefined)
-          label(String(value), x + width * 0.32, y + 68 - h, 13, ink, true, width);
-      });
-      label(report.period_start, 60, y + 94, 13, muted);
-      label(report.period_end, 685, y + 94, 13, muted);
-      y += 106;
-    }
-  }
-  paragraph("各媒体で集計方法が異なるため、反響は媒体別に記載しています。当日の数値は集計時点のものです。", 13, muted);
-  pages.push(c.toDataURL("image/jpeg", 0.94));
-  for (const data of pages) {
-    const image = await pdf.embedJpg(data);
-    pdf.addPage([595.28, 841.89]).drawImage(image, { x: 0, y: 0, width: 595.28, height: 841.89 });
-  }
+  if (appendixPage) await emit();
+  return new Blob([new Uint8Array(await pdf.save())], { type: "application/pdf" });
+}
+
+export async function downloadReport(report: BrokerageReport) {
+  const url = URL.createObjectURL(await reportPdf(report));
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([new Uint8Array(await pdf.save())], { type: "application/pdf" }));
-  link.download = "媒介報告書_" + s.property.replace(/[\\/:*?"<>|]/g, "_") + "_" + report.period_end + ".pdf";
+  link.href = url;
+  link.download = "業務処理状況報告書_" + report.snapshot.property.replace(/[\\/:*?"<>|]/g, "_") + "_" + report.period_end + ".pdf";
   link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }

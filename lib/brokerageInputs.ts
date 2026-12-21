@@ -16,6 +16,7 @@ import {
   type PartnerAdvertising,
   type PartnerListing,
 } from "./brokerage";
+import { reportFormActivityFields, reportFormTextFields, type ReportForm } from "./brokerageReportForm";
 type Row = Record<string, unknown>;
 function fail(message = "入力項目を確認してください"): never {
   throw new BrokerageError(message);
@@ -113,25 +114,41 @@ export function workspacePatch(body: Row, today: string) {
       return fail();
   }
 }
+function reportCount(value: unknown) {
+  if (value === null) return null;
+  if (typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 1000000) return value;
+  return fail("件数は0以上の整数で入力してください");
+}
+
 export function activityInput(value: unknown): Activity {
   if (!value || typeof value !== "object") fail();
   const a = value as Row;
-  const n = (v: unknown) =>
-    v === null
-      ? null
-      : typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 1000000
-        ? v
-        : fail("件数は0以上の整数で入力してください");
   return {
-    calls: n(a.calls),
-    emails: n(a.emails),
-    tours: n(a.tours),
-    partnerInquiryCount: n(a.partnerInquiryCount ?? null),
+    calls: reportCount(a.calls),
+    emails: reportCount(a.emails),
+    tours: reportCount(a.tours),
+    partnerInquiryCount: reportCount(a.partnerInquiryCount ?? null),
     partnerInquiryNotes: string(a.partnerInquiryNotes ?? "", 1000, true),
     comment: string(a.comment, 5000, true),
     other: string(a.other, 2000, true),
     ongoing: string(a.ongoing, 2000, true),
   };
+}
+
+export function reportFormInput(value: unknown, today: string): ReportForm {
+  if (!value || typeof value !== "object" || Array.isArray(value)) fail("帳票の入力内容を確認してください");
+  const row = value as Row;
+  const form = {
+    number: reportCount(row.number),
+    registryDate: date(row.registryDate),
+    customerCalls: reportCount(row.customerCalls),
+    agentCalls: reportCount(row.agentCalls),
+  } as ReportForm;
+  if (form.number === 0) fail("報告No.は1以上で入力してください");
+  if (form.registryDate > today) fail("レインズの登録年月日を確認してください");
+  for (const { key, max } of reportFormTextFields) form[key] = string(row[key], max, true);
+  for (const [key] of reportFormActivityFields) form[key] = row[key] === true;
+  return form;
 }
 export function partnerAdvertisingInput(value: unknown): Omit<PartnerAdvertising, "revision"> {
   if (!value || typeof value !== "object" || Array.isArray(value)) fail();

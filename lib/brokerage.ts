@@ -1,3 +1,5 @@
+import type { ReportForm } from "./brokerageReportForm";
+
 export const media = {
   reins: { name: "レインズ", domains: ["reins.jp", "reins.or.jp"] },
   suumo: { name: "SUUMO", domains: ["suumo.jp", "suumo-knowledge.com"] },
@@ -141,6 +143,8 @@ export interface BrokerageReport {
   revision?: number;
   snapshot: {
     activity?: Activity;
+    form?: ReportForm;
+    mandateKind?: string | null;
     competition?: Competition;
     price?: number;
     pdfAt?: string;
@@ -563,24 +567,21 @@ export function draftComment(
   start: string,
 ) {
   const lines: string[] = [];
-  for (const row of series) {
-    const figures = row.summaries
-      .filter((m) => m.metric === "views" || m.metric === "inquiries")
-      .map(
-        (m) =>
-          metricNames[m.metric] +
-          m.total.toLocaleString("ja-JP") +
-          (m.metric === "views" ? "回" : "件") +
-          (m.measured < row.days.length
-            ? "（" + m.measured + "日分）"
-            : m.previous === null
-              ? ""
-              : "（直前同日数比" + (m.total > m.previous ? "+" : "") + (m.total - m.previous) + "）"),
-      );
-    if (figures.length)
-      lines.push(
-        (row.medium === "bukkenlink" ? "BukkenLink" : media[row.medium].name) + "では" + figures.join("、") + "でした。",
-      );
+  const consumerMedia = series.filter(({ medium }) => medium !== "reins" && medium !== "bukkenlink");
+  const comparable = consumerMedia.flatMap((row) => row.summaries.filter((entry) =>
+    entry.metric === "views" && entry.measured === row.days.length && entry.previous !== null));
+  const increased = comparable.some(({ total, previous }) => total > previous!);
+  const decreased = comparable.some(({ total, previous }) => total < previous!);
+  if (comparable.length) {
+    const trend = increased && decreased ? "増えた媒体と減った媒体がありました"
+      : increased ? "増加傾向でした" : decreased ? "減少傾向でした" : "横ばいでした";
+    lines.push("一般向けの詳細閲覧は、直前の同日数と比較できた範囲で" + trend + "。");
+  }
+  const onlineResponses = consumerMedia.flatMap(({ summaries }) => summaries.filter(({ metric }) => metric === "inquiries"));
+  if (onlineResponses.length) {
+    lines.push(onlineResponses.some(({ total }) => total > 0)
+      ? "計測できた一般向け媒体でオンライン反響がありました。問い合わせ内容と内見へのつながりを確認します。"
+      : "計測できた一般向け媒体のオンライン反響は0件でした。");
   }
   if (!current?.checked || current.checked < start) {
     lines.push("この期間の競合状況は未確認です。");

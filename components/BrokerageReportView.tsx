@@ -146,6 +146,27 @@ export function BrokerageReportView({ report, onClose }: { report: BrokerageRepo
   const { snapshot } = report;
   const a = snapshot.activity;
   const length = snapshot.series[0]?.days.length ?? 0;
+
+  function openPrintPdf() {
+    if (report.id === "preview") {
+      window.print();
+      return;
+    }
+    const tab = window.open("about:blank", "_blank");
+    if (tab) tab.opener = null;
+    void import("@/lib/brokeragePdf").then(async ({ reportPdf, downloadReport }) => {
+      if (!tab) {
+        await downloadReport(report);
+        return;
+      }
+      const url = URL.createObjectURL(await reportPdf(report));
+      tab.location.replace(url);
+      setTimeout(() => URL.revokeObjectURL(url), 120_000);
+    }).catch(() => {
+      tab?.close();
+      alert("PDFを作成できませんでした");
+    });
+  }
   return (
     <article className="brokerage-report rounded-2xl border border-slate-200 bg-white p-4 sm:p-7" aria-label="媒介報告書">
       <div className="brokerage-print-hide mb-5 flex flex-wrap justify-between gap-2">
@@ -164,7 +185,7 @@ export function BrokerageReportView({ report, onClose }: { report: BrokerageRepo
             保存内容のPDF
           </button>
         )}
-        <button className="btn-secondary" onClick={() => window.print()}>
+        <button className="btn-secondary" onClick={openPrintPdf}>
           <Printer className="h-4 w-4" />
           印刷・PDF保存
         </button>
@@ -172,8 +193,10 @@ export function BrokerageReportView({ report, onClose }: { report: BrokerageRepo
       <header className="mb-5 border-b-2 border-teal-700 pb-4">
         <p className="text-sm font-semibold text-teal-800">{snapshot.company}</p>
         <h2 className="mt-1 text-2xl font-bold text-slate-950">
-          {report.id === "preview" ? "反響指標の集計" : "媒介報告書"}
+          {report.id === "preview" ? "反響指標の集計" : "業務処理状況報告書"}
         </h2>
+        {snapshot.form?.recipient && <p className="mt-2 text-sm">{snapshot.form.recipient}</p>}
+        {snapshot.form?.number != null && <p className="text-sm">No. {snapshot.form.number}</p>}
         <p className="mt-3 text-base font-semibold">{snapshot.property}</p>
         <p className="text-sm text-slate-600">{snapshot.address}</p>
         <dl className="mt-4 grid grid-cols-1 gap-3 text-sm sm:grid-cols-3">

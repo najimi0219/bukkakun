@@ -31,7 +31,8 @@ import {
   type ReportSeries,
 } from "./brokerage";
 
-import { activityInput, faqInput, fileInput, graphInputs, partnerAdvertisingInput, screenshot, workspacePatch } from "./brokerageInputs";
+import { activityInput, faqInput, fileInput, graphInputs, partnerAdvertisingInput, reportFormInput, screenshot, workspacePatch } from "./brokerageInputs";
+import { blankReportForm } from "./brokerageReportForm";
 import {
   agentComment,
   emptyViewing,
@@ -107,8 +108,10 @@ export function companies(db: DB) {
   return pages<Company>((from, to) => db.from("tenants").select("id,name").order("name").order("id").range(from, to));
 }
 
-async function company(db: DB, tenant: string): Promise<Company> {
-  const result = checked(await db.from("tenants").select("id,name").eq("id", tenant).maybeSingle());
+async function company(db: DB, tenant: string, includeReportDetails = false): Promise<Company & { address?: string | null; phone?: string | null }> {
+  const tenants = db.from("tenants");
+  const fields = includeReportDetails ? tenants.select("id,name,address,phone") : tenants.select("id,name");
+  const result = checked(await fields.eq("id", tenant).maybeSingle());
   if (!result) throw new BrokerageError("会社が見つかりません", 404);
   return result;
 }
@@ -698,6 +701,7 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
       const snapshot = {
         ...draft.snapshot,
         activity: activityInput(body.activity),
+        form: body.form === undefined ? draft.snapshot.form : reportFormInput(body.form, today),
         pdfAt: body.pdf ? new Date().toISOString() : undefined,
         series: draft.snapshot.series.map((row) =>
           row.medium !== "bukkenlink" && changes[row.medium] !== undefined
@@ -735,7 +739,7 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
         }
       }
       const [owner, internal, partnerInquiries, ...series] = await Promise.all([
-        company(db, tenant),
+        company(db, tenant, body.action === "create-report"),
         internalReadings(db, tenant, property, period),
         body.action === "preview-metrics" ? [] : pages<{ manual: ManualAgentInquiry }>((from, to) => db
           .from("brokerage_agent_notes").select("manual").eq("tenant_id", tenant).eq("property_id", property.id)
@@ -743,20 +747,41 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
           .gte("manual->>receivedOn", period.start).lte("manual->>receivedOn", period.end).order("id").range(from, to)),
         ...property.listings.map((listing) => readListing(db, tenant, property.id, listing, period, local.get(listing.medium))),
       ]);
-      const latest = checked(
-        await db
+      const history = await db
           .from("brokerage_reports")
           .select("snapshot")
           .eq("tenant_id", tenant)
           .eq("property_id", property.id)
           .not("delivered_on", "is", null)
           .order("delivered_on", { ascending: false })
+          .order("created_at", { ascending: false })
+          .order("id")
           .limit(1)
-          .maybeSingle(),
-      )?.snapshot as BrokerageReport["snapshot"] | undefined;
+          .maybeSingle();
+      const latest = checked(history)?.snapshot as BrokerageReport["snapshot"] | undefined;
+      const priorForm = latest?.form;
+      const reins = property.listings.find((listing) => listing.medium === "reins");
+      const registryNumber = reins?.reference || property.reins_id || priorForm?.registryNumber || "";
+      const sameRegistration = priorForm && registryNumber === priorForm.registryNumber;
+      const confirmedRegistration = reins?.status === "listed" || reins?.status === "ended";
       const snapshot: BrokerageReport["snapshot"] = {
         competition: reportCompetition(property.competition),
         price: property.price,
+        mandateKind: property.mandate_kind,
+        ...(body.action === "create-report" ? {
+          form: {
+            ...blankReportForm,
+            number: priorForm?.number != null ? priorForm.number + 1 : property.last_report_on || latest ? null : 1,
+            recipient: priorForm?.recipient ?? "",
+            companyAddress: priorForm?.companyAddress || owner.address || "",
+            representative: priorForm?.representative ?? "",
+            agent: priorForm?.agent ?? "",
+            phone: priorForm?.phone || owner.phone || "",
+            registryName: sameRegistration ? priorForm.registryName : "",
+            registryDate: (sameRegistration && priorForm.registryDate) || (confirmedRegistration && reins?.submitted_on) || "",
+            registryNumber,
+          },
+        } : {}),
         activity: {
           ...blankActivity,
           ...partnerInquiryActivity(partnerInquiries.map(({ manual }) => manual)),

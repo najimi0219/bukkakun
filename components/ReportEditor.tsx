@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect } from "react";
 import { blankActivity, media, type BrokerageReport } from "@/lib/brokerage";
+import { blankReportForm, reportFormActivityFields, reportFormTextFields } from "@/lib/brokerageReportForm";
 import { brokerageRequest } from "./brokerageClient";
 import { graphImage } from "./BrokerageFiles";
 export function ReportEditor({
@@ -15,12 +16,14 @@ export function ReportEditor({
   onDirty: (v: boolean) => void;
 }) {
   const [a, set] = useState(report.snapshot.activity ?? blankActivity);
+  const [form, setForm] = useState(report.snapshot.form ?? blankReportForm);
   const [graphs, setGraphs] = useState<Record<string, string | null>>({});
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState(""),
     [error, setError] = useState("");
   const dirty =
-    Object.keys(graphs).length > 0 || JSON.stringify(a) !== JSON.stringify(report.snapshot.activity ?? blankActivity);
+    Object.keys(graphs).length > 0 || JSON.stringify(a) !== JSON.stringify(report.snapshot.activity ?? blankActivity) ||
+    JSON.stringify(form) !== JSON.stringify(report.snapshot.form ?? blankReportForm);
   useEffect(() => {
     onDirty(dirty || busy);
     return () => onDirty(false);
@@ -44,11 +47,13 @@ export function ReportEditor({
         reportId: report.id,
         revision: report.revision,
         activity: a,
+        form,
         graphs,
         pdf,
       });
       onSaved(result.report);
       set(result.report.snapshot.activity!);
+      setForm(result.report.snapshot.form ?? blankReportForm);
       setGraphs({});
       if (pdf) await (await import("@/lib/brokeragePdf")).downloadReport(result.report);
       setMessage(pdf ? "PDFを作成しました。売主への報告後に報告済みとして記録してください。" : "下書きを保存しました");
@@ -80,6 +85,38 @@ export function ReportEditor({
       <p className="text-xs text-slate-600">
         報告済みにすると会社の閲覧画面にも表示されます。画像に個人情報や他の物件が含まれていないか確認してください。
       </p>
+      <details className="rounded-lg bg-white p-3">
+        <summary className="cursor-pointer text-sm font-semibold">帳票の宛名・会社情報・レインズ登録</summary>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <label className="label">
+            報告No.
+            <input type="number" className="input mt-1" min="1" max="1000000" value={form.number ?? ""}
+              onChange={(e) => setForm({ ...form, number: e.target.value === "" ? null : Number(e.target.value) })} />
+          </label>
+          {reportFormTextFields.map(({ key, label, max }) => (
+            <label key={key} className="label">
+              {label}
+              <input className="input mt-1" maxLength={max} value={form[key]}
+                onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
+            </label>
+          ))}
+          <label className="label">
+            登録年月日
+            <input type="date" className="input mt-1" value={form.registryDate}
+              onChange={(e) => setForm({ ...form, registryDate: e.target.value })} />
+          </label>
+        </div>
+        <fieldset className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-sm">
+          <legend className="mb-1 font-semibold">販売活動</legend>
+          {reportFormActivityFields.map(([key, label]) => (
+            <label key={key} className="flex items-center gap-2">
+              <input type="checkbox" checked={form[key]}
+                onChange={(e) => setForm({ ...form, [key]: e.target.checked })} />
+              {label}
+            </label>
+          ))}
+        </fieldset>
+      </details>
       {report.snapshot.series.map((row) => {
         const m = row.medium;
         if (m === "bukkenlink") return null;
@@ -139,6 +176,17 @@ export function ReportEditor({
               value={a[k] ?? ""}
               onChange={(e) => set({ ...a, [k]: e.target.value === "" ? null : Number(e.target.value) })}
             />
+          </label>
+        ))}
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {([["customerCalls", "顧客電話"], ["agentCalls", "業者電話"]] as const).map(([key, label]) => (
+          <label key={key} className="label">
+            {label}
+            <input type="number" min="0" max="1000000" className="input mt-1" placeholder="未記録"
+              value={form[key] ?? ""} onChange={(e) => setForm({
+                ...form, [key]: e.target.value === "" ? null : Number(e.target.value),
+              })} />
           </label>
         ))}
       </div>

@@ -282,3 +282,15 @@ test("他社経由の問い合わせは掲載元別に集計し、空欄と確�
   assert.deepEqual(partnerInquiryActivity([]), { partnerInquiryCount: null, partnerInquiryNotes: "" });
   assert.equal(activityInput({ ...blankActivity, partnerInquiryCount: 0 }).partnerInquiryCount, 0);
 });
+
+test("業務処理状況報告書は電話の未記録とゼロを維持し、帳票の日付と番号を検証する", () => {
+  const { reportFormInput } = require("../lib/brokerageInputs.ts");
+  const { blankReportForm } = require("../lib/brokerageReportForm.ts");
+  const today = "2026-12-21";
+  const saved = reportFormInput({ ...blankReportForm, agentCalls: 0, recipient: " 受取人様 " }, today);
+  assert.equal(saved.customerCalls, null);
+  assert.equal(saved.agentCalls, 0);
+  assert.equal(saved.recipient, "受取人様");
+  assert.throws(() => reportFormInput({ ...blankReportForm, number: 0 }, today));
+  assert.throws(() => reportFormInput({ ...blankReportForm, registryDate: "2026-12-22" }, today));
+});
