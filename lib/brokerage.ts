@@ -353,7 +353,7 @@ export function normalizeCounts(input: unknown) {
   return counts;
 }
 
-function readCsv(text: string): string[][] {
+export function readCsv(text: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";
@@ -572,9 +572,12 @@ export function reportCompetition(value?: Competition): Competition | undefined 
     })),
   };
 }
+export type SheetPhone = { count: number; days: number; importedAt: string };
+
 export type Activity = {
   comment: string;
   calls: number | null;
+  sheetPhone?: SheetPhone;
   emails: number | null;
   tours: number | null;
   partnerInquiryCount?: number | null;

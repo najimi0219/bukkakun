@@ -8,6 +8,8 @@ import {
 } from "@/lib/brokerageOperations";
 import { INQUIRY_KIND_LABEL, INQUIRY_STATUS_LABEL } from "@/lib/types";
 import { brokerageRequest } from "./brokerageClient";
+import { BrokerageInquirySheet } from "./BrokerageInquirySheet";
+import { inquirySheetTenant } from "@/lib/brokerageInquirySheet";
 
 type Viewing = { details: ViewingDetails; revision: number };
 type Operations = { viewing: Viewing; inquiries: AgentInquiry[] };
@@ -257,6 +259,7 @@ export function BrokerageOperations({ tenantId, propertyId, partnerListings }: {
           </button>
         </div>
         <p className="text-xs text-slate-600">この物件のBukkenLinkフォームからの問い合わせと、電話・メールなどで受けた問い合わせを確認できます。</p>
+        {tenantId === inquirySheetTenant && <BrokerageInquirySheet key={propertyId} tenantId={tenantId} propertyId={propertyId} />}
         {agent && (
           <form aria-labelledby="brokerage-agent-title" className="rounded-lg border border-teal-200 bg-teal-50/40 p-3"
             onSubmit={(event) => { event.preventDefault(); void saveAgent(); }}>

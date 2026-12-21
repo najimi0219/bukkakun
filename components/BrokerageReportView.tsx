@@ -227,7 +227,7 @@ export function BrokerageReportView({ report, onClose }: { report: BrokerageRepo
         <section className="mb-4 space-y-2 whitespace-pre-wrap break-words text-sm leading-relaxed">
           <h3 className="font-bold">販売活動のご報告</h3>
           <p>
-            電話反響 {a.calls ?? "未記録"}　個別メール {a.emails ?? "未記録"}　案内 {a.tours ?? "未記録"}
+            電話反響 {a.calls ?? a.sheetPhone?.count ?? "未記録"}　個別メール {a.emails ?? "未記録"}　案内 {a.tours ?? "未記録"}
           </p>
           <p>{a.comment}</p>
           {a.other && <p>その他活動　{a.other}</p>}

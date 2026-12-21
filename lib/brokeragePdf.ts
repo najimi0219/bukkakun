@@ -163,7 +163,7 @@ export async function reportPdf(report: BrokerageReport) {
     ["業者電話", count(form.agentCalls)],
     ["現地案内", count(activity?.tours)],
     ["他社掲載経由", count(activity?.partnerInquiryCount)],
-    ["電話反響合計　 " + count(activity?.calls), "個別メール　 " + count(activity?.emails)],
+    ["電話反響合計　 " + count(activity?.calls ?? activity?.sheetPhone?.count), "個別メール　 " + count(activity?.emails)],
   ];
   cell("折衝状況", left, 717, categoryWidth, 130, "center", 12);
   cell("問合せ状況", left + categoryWidth, 717, labelWidth, 130, "center");

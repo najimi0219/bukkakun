@@ -34,6 +34,7 @@ import {
 
 import { activityInput, faqInput, fileInput, graphInputs, manualReportInput, partnerAdvertisingInput, reportFormInput, screenshot, workspacePatch } from "./brokerageInputs";
 import { blankReportForm } from "./brokerageReportForm";
+import { inquirySheetColumn, inquirySheetHasProperty, inquirySheetTenant, readInquirySheet, sheetPhoneForPeriod, type InquirySheetStatus } from "./brokerageInquirySheet";
 import {
   agentComment,
   emptyViewing,
@@ -91,6 +92,24 @@ function checked<T>(result: { data: T; error: { code?: string; message: string }
   }
   if (result.error) throw new BrokerageError("媒介管理データを読み書きできませんでした", 503);
   return result.data;
+}
+
+function inquirySheet(db: DB) {
+  return db.from("brokerage_inquiry_sheet_snapshots");
+}
+
+async function phoneFromSheet(db: DB, tenant: string, property: string, start: string, end: string) {
+  if (tenant !== inquirySheetTenant || !inquirySheetHasProperty(property)) return undefined;
+  const row = checked(await inquirySheet(db).select(`imported_at,days:readings->${property}`)
+    .eq("tenant_id", tenant).maybeSingle<{ imported_at: string; days: Record<string, number> | null }>());
+  return row ? { sheetPhone: sheetPhoneForPeriod(row.days ?? undefined, start, end, row.imported_at) } : undefined;
+}
+
+async function draftWithSheet(db: DB, tenant: string, property: string, report: BrokerageReport) {
+  if (report.delivered_on) return report;
+  const phone = await phoneFromSheet(db, tenant, property, report.period_start, report.period_end);
+  if (!phone) return report;
+  return { ...report, snapshot: { ...report.snapshot, activity: { ...blankActivity, ...report.snapshot.activity, ...phone } } };
 }
 
 async function pages<T>(
@@ -590,6 +609,19 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
   const property = await loadProperty(db, tenant, id(body.propertyId));
   const today = japanDay();
   switch (body.action) {
+    case "inquiry-sheet-status": {
+      if (tenant !== inquirySheetTenant) throw new BrokerageError("問い合わせ数集計シートが未設定です", 404);
+      const row = checked(await inquirySheet(db).select(`imported_at,column:property_columns->>${property.id}`)
+        .eq("tenant_id", tenant).maybeSingle<{ imported_at: string; column: string | null }>());
+      return { importedAt: row?.imported_at ?? null, column: row ? row.column : inquirySheetColumn(property.id) } satisfies InquirySheetStatus;
+    }
+    case "import-inquiry-sheet": {
+      if (tenant !== inquirySheetTenant) throw new BrokerageError("問い合わせ数集計シートが未設定です", 404);
+      const { readings, propertyColumns } = readInquirySheet(body.csv, today);
+      const importedAt = new Date().toISOString();
+      checked(await inquirySheet(db).upsert({ tenant_id: tenant, imported_at: importedAt, readings, property_columns: propertyColumns }));
+      return { importedAt, column: propertyColumns[property.id] ?? null } satisfies InquirySheetStatus;
+    }
     case "save-partner-advertising": {
       const advertising = partnerAdvertisingInput(body.advertising);
       const revision = await saveOperationsRow(db, "brokerage_partner_advertising",
@@ -719,9 +751,10 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
           ? { ...row, screenshot: changes[row.medium] ?? undefined, screenshotFrom: changes[row.medium] === row.screenshot ? row.screenshotFrom : undefined, screenshotTo: changes[row.medium] === row.screenshot ? row.screenshotTo : undefined }
           : row,
       );
+      const phone = await phoneFromSheet(db, tenant, property.id, draft.period_start, draft.period_end);
       const snapshot = {
         ...draft.snapshot,
-        activity: activityInput(body.activity),
+        activity: { ...activityInput(body.activity), sheetPhone: draft.snapshot.activity?.sheetPhone, ...phone },
         form: body.form === undefined ? draft.snapshot.form : reportFormInput(body.form, today),
         pdfAt: body.pdf ? new Date().toISOString() : undefined,
         series: body.manualCounts === undefined ? series : applyManualReportCounts(series, manualReportInput(body.manualCounts)),
@@ -746,7 +779,7 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
       const period = reportPeriod(property.last_report_on, property.reported_through, body.start, today);
       const draftOnly = body.action === "create-report" && body.manual === true;
       const draft = body.action === "create-report" ? await existingDraft(db, tenant, property.id, period.start, period.end) : null;
-      if (draft) return { report: draft, reused: true };
+      if (draft) return { report: await draftWithSheet(db, tenant, property.id, draft), reused: true };
       const local = new Map<string, Row>();
       if (body.localMetrics !== undefined) {
         if (!Array.isArray(body.localMetrics) || body.localMetrics.length > 5) throw new BrokerageError("媒体の係数を確認してください");
@@ -758,13 +791,14 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
           local.set(row.medium, row);
         }
       }
-      const [owner, internal, partnerInquiries, ...series] = await Promise.all([
+      const [owner, internal, partnerInquiries, phone, ...series] = await Promise.all([
         company(db, tenant, body.action === "create-report"),
         internalReadings(db, tenant, property, period),
         body.action === "preview-metrics" ? [] : pages<{ manual: ManualAgentInquiry }>((from, to) => db
           .from("brokerage_agent_notes").select("manual").eq("tenant_id", tenant).eq("property_id", property.id)
           .is("inquiry_id", null).not("manual->partnerListing", "is", null)
           .gte("manual->>receivedOn", period.start).lte("manual->>receivedOn", period.end).order("id").range(from, to)),
+        phoneFromSheet(db, tenant, property.id, period.start, period.end),
         ...property.listings.map((listing) => readListing(db, tenant, property.id, listing, period, local.get(listing.medium), !draftOnly)),
       ]);
       const history = await db
@@ -804,6 +838,7 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
         } : {}),
         activity: {
           ...blankActivity,
+          ...phone,
           ...partnerInquiryActivity(partnerInquiries.map(({ manual }) => manual)),
           ongoing: latest?.activity?.ongoing || "",
           comment: draftComment(
@@ -841,7 +876,7 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
           .single();
       if (inserted.error?.code === "23505") {
         const concurrent = await existingDraft(db, tenant, property.id, period.start, period.end);
-        if (concurrent) return { report: concurrent, reused: true };
+        if (concurrent) return { report: await draftWithSheet(db, tenant, property.id, concurrent), reused: true };
       }
       return { report: checked(inserted) as BrokerageReport };
     }
@@ -865,8 +900,10 @@ export async function propertyAction(db: DB, tenant: string, body: Row) {
     }
     case "history":
       return { history: await history(db, tenant, property.id, false) };
-    case "report":
-      return { report: await getReport(db, tenant, property.id, id(body.reportId), false) };
+    case "report": {
+      const report = await getReport(db, tenant, property.id, id(body.reportId), false);
+      return { report: await draftWithSheet(db, tenant, property.id, report) };
+    }
     default:
       throw new BrokerageError("媒介管理の操作を確認してください");
   }

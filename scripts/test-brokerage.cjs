@@ -13,6 +13,28 @@ const model = new Module(filename, module);
 model._compile(compiled, filename);
 const { importDailyCsv, japanDay, mediumUrl, reportPeriod, summarize } = model.exports;
 
+test("問い合わせ集計は物件列を見出しで追跡し、年またぎ・空欄・明示ゼロを区別する", () => {
+  const sheetPath = path.resolve(__dirname, "../lib/brokerageInquirySheet.ts");
+  const sheet = new Module(sheetPath, module);
+  sheet.require = (specifier) => specifier === "./brokerage" ? model.exports : module.require(specifier);
+  sheet._compile(ts.transpileModule(fs.readFileSync(sheetPath, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, sheetPath);
+  const { readInquirySheet, sheetPhoneForPeriod, inquirySheetLink } = sheet.exports;
+  const header = '物件名,ザ・パークハウスグラン神山町,グランスイート広尾,"ワールドシティタワーズ\nキャピタルタワー",白馬別荘,軽井沢土地,ザ札幌タワーズウェストタワー,ソルフィエスタ横濱十日市場,香椎駅前１丁目ビル,岐阜県岐阜市上芥見２９５ 土地';
+  const rows = ["集計シート", header, "担当", "2025/12/31,,9,5", "1月1日,,,0", '1月2日,,,"2（うち1件広告掲載確認）"', "1月3日,,,,", "1月4日,,,9"];
+  const parsed = readInquirySheet(rows.join("\r\n"), "2026-01-03");
+  const world = "1f56568b-535a-5dbe-9e00-e0b93985858b";
+  const kamiyama = "f347ef3d-d89c-4ac4-bab0-3783c8e8b43d";
+  assert.deepEqual(parsed.readings[world], { "2025-12-31": 5, "2026-01-01": 0, "2026-01-02": 2 });
+  assert.equal(parsed.propertyColumns[world], "D");
+  assert.match(inquirySheetLink(parsed.propertyColumns[world]), /range=D2$/);
+  assert.deepEqual(sheetPhoneForPeriod(parsed.readings[world], "2026-01-01", "2026-01-03", "test"), { count: 2, days: 2, importedAt: "test" });
+  assert.deepEqual(sheetPhoneForPeriod(parsed.readings[world], "2026-01-01", "2026-01-01", "test"), { count: 0, days: 1, importedAt: "test" });
+  assert.equal(sheetPhoneForPeriod(parsed.readings[kamiyama], "2026-01-01", "2026-01-03", "test"), undefined);
+  assert.throws(() => readInquirySheet([header, "1月1日,,,5"].join("\n"), "2026-01-03"), /年のない日付/);
+});
+
 test("競合の原図は物件番号を照合し、資料と確認結果を売主向け報告から除く", () => {
   const { rivalDrawing, reportCompetition } = model.exports;
   const file = { category: "competitor", extension: "pdf", name: "REINS原図_100000000012_例.pdf", link: null };

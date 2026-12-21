@@ -178,10 +178,15 @@ export function ReportEditor({
               type="number"
               min="0"
               className="input mt-1"
-              placeholder="未記録"
+              placeholder={k === "calls" && a.sheetPhone ? String(a.sheetPhone.count) : "未記録"}
               value={a[k] ?? ""}
               onChange={(e) => set({ ...a, [k]: e.target.value === "" ? null : Number(e.target.value) })}
             />
+            {k === "calls" && a.sheetPhone && (
+              <span className="mt-1 block text-xs font-normal text-slate-600">
+                集計シート {a.sheetPhone.count}件（記録 {a.sheetPhone.days}日分）{a.calls == null ? "" : "。手入力を使用します。"}
+              </span>
+            )}
           </label>
         ))}
       </div>
