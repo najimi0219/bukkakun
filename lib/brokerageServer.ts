@@ -536,6 +536,8 @@ async function readListing(
   const summary = summarize(listing.medium, [...byDay.values()], period, listing, refresh);
   return {
     ...summary,
+    channelStatus: existing?.channelStatus ?? summary.channelStatus,
+    checkedOn: existing?.checkedOn ?? summary.checkedOn,
     observedAt: summary.observedAt === unknownObserved ? null : summary.observedAt,
     reference: listing.reference,
     screenshot: graph.image ?? existing?.screenshot,
