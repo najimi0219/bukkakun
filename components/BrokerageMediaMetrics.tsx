@@ -2,20 +2,13 @@ import {
   daysInMetricReport,
   metricChange,
   metricNames,
+  reportMetricTotal,
   type MediaMetricReport,
   type Medium,
   type Metric,
-  type ReportSeries,
 } from "@/lib/brokerage";
 
 const metrics = Object.keys(metricNames) as Metric[];
-
-function total(summary: ReportSeries["summaries"][number] | undefined, days: number) {
-  if (!summary) return "未取得";
-  const count = summary.total.toLocaleString("ja-JP");
-  if (summary.manual) return count + "（手入力）";
-  return summary.measured === days ? count : `${count}（${summary.measured}/${days}日）`;
-}
 
 export function BrokerageMediaMetrics({ medium, reports }: { medium: Medium; reports: MediaMetricReport[] }) {
   const [latest, prior] = reports;
@@ -80,8 +73,8 @@ export function BrokerageMediaMetrics({ medium, reports }: { medium: Medium; rep
                     <th scope="row" className="py-1 pr-1 font-medium">
                       {metricNames[metric]}
                     </th>
-                    <td className="p-1 text-right">{total(current, latestDays)}</td>
-                    {prior && <td className="p-1 text-right">{total(previous, priorDays)}</td>}
+                    <td className="p-1 text-right">{current ? reportMetricTotal(current, latestDays) : "未取得"}</td>
+                    {prior && <td className="p-1 text-right">{previous ? reportMetricTotal(previous, priorDays) : "未取得"}</td>}
                     {prior && <td className="py-1 pl-1 text-right font-semibold">{delta ?? "―"}</td>}
                   </tr>
                 );

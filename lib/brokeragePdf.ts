@@ -1,5 +1,5 @@
 import { PDFDocument } from "pdf-lib";
-import { competitionLines, japanDay, media, metricNames, type BrokerageReport, type ReportSeries } from "./brokerage";
+import { competitionLines, daysInMetricReport, japanDay, media, metricNames, reportMetricTotal, type BrokerageReport, type ReportSeries } from "./brokerage";
 import { blankReportForm, reportFormActivityFields } from "./brokerageReportForm";
 
 const dateFormatter = new Intl.DateTimeFormat("ja-JP-u-ca-japanese", {
@@ -263,10 +263,10 @@ export async function reportPdf(report: BrokerageReport) {
   if (pendingGraph) y += 185;
 
   const summaries = s.series.flatMap((row) => row.summaries.map((summary) => ({
-    name: mediumName(row), summary, length: row.days.length,
+    name: mediumName(row), summary,
   })));
   if (summaries.length) {
-    const widths = [162, 167, 122, 123, 150];
+    const widths = [177, 187, 210, 150];
     const draw = (values: string[], heading = false) => {
       let start = left;
       values.forEach((value, index) => {
@@ -275,16 +275,21 @@ export async function reportPdf(report: BrokerageReport) {
       });
       y += 23;
     };
-    await reserve(70);
+    const head = ["媒体", "指標", "期間合計", "直前同日数"];
+    const periodLabel = `集計期間　${report.period_start} ～ ${report.period_end}`;
+    const days = daysInMetricReport({ from: report.period_start, to: report.period_end });
+    const tableHeader = async () => {
+      await appendText(periodLabel);
+      draw(head, true);
+    };
+    await reserve(88);
     await appendText("媒体別の反響実績", true);
-    const head = ["媒体", "指標", "今回", "直前同日数", "取得日数"];
-    draw(head, true);
-    for (const { name, summary, length } of summaries) {
+    await tableHeader();
+    for (const { name, summary } of summaries) {
       const before = appendixPage;
-      await reserve(46);
-      if (appendixPage !== before) draw(head, true);
-      draw([name, metricNames[summary.metric], number(summary.total), number(summary.previous),
-        summary.manual ? "手入力" : summary.measured + "/" + length + "日"]);
+      await reserve(23);
+      if (appendixPage !== before) await tableHeader();
+      draw([name, metricNames[summary.metric], reportMetricTotal(summary, days), number(summary.previous)]);
     }
     y += 7;
     await appendText("未取得の数値は空欄。グラフは日別値、反響画面は媒体の集計画面です。");

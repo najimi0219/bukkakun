@@ -223,6 +223,12 @@ export function daysInMetricReport(report: Pick<MediaMetricReport, "from" | "to"
   return Math.round((Date.parse(report.to) - Date.parse(report.from)) / 86_400_000) + 1;
 }
 
+export function reportMetricTotal(summary: ReportSeries["summaries"][number], days: number) {
+  const total = summary.total.toLocaleString("ja-JP");
+  if (summary.manual) return `${total}（手入力）`;
+  return summary.measured < days ? `${total}（一部取得）` : total;
+}
+
 export function metricChange(
   latest: ReportSeries["summaries"][number],
   prior: ReportSeries["summaries"][number],

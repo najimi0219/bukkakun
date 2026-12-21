@@ -4,10 +4,12 @@ import { useState } from "react";
 import { Printer } from "lucide-react";
 import {
   competitionLines,
+  daysInMetricReport,
   japanDay,
   listingStatuses,
   media,
   metricNames,
+  reportMetricTotal,
   type BrokerageReport,
   type Metric,
   type ReportSeries,
@@ -104,7 +106,6 @@ function SeriesCard({ series, length }: { series: ReportSeries; length: number }
               <tr className="border-b border-slate-200 bg-slate-50 text-xs text-slate-700">
                 <th className="p-2">指標</th>
                 <th className="p-2 text-right">期間合計</th>
-                <th className="p-2 text-right">取得日数</th>
                 <th className="p-2 text-right">直前同日数</th>
               </tr>
             </thead>
@@ -114,10 +115,7 @@ function SeriesCard({ series, length }: { series: ReportSeries; length: number }
                   <th scope="row" className="p-2 font-medium">
                     {metricNames[row.metric]}
                   </th>
-                  <td className="p-2 text-right font-semibold tabular-nums">{row.total.toLocaleString("ja-JP")}</td>
-                  <td className="p-2 text-right tabular-nums">
-                    {row.manual ? "手入力" : `${row.measured}/${length}日`}
-                  </td>
+                  <td className="p-2 text-right font-semibold tabular-nums">{reportMetricTotal(row, length)}</td>
                   <td className="p-2 text-right tabular-nums">{row.previous?.toLocaleString("ja-JP") ?? "比較なし"}</td>
                 </tr>
               ))}
@@ -148,7 +146,7 @@ function SeriesCard({ series, length }: { series: ReportSeries; length: number }
 export function BrokerageReportView({ report, onClose }: { report: BrokerageReport; onClose: () => void }) {
   const { snapshot } = report;
   const a = snapshot.activity;
-  const length = snapshot.series[0]?.days.length ?? 0;
+  const length = daysInMetricReport({ from: report.period_start, to: report.period_end });
 
   function openPrintPdf() {
     if (report.id === "preview") {
@@ -202,13 +200,7 @@ export function BrokerageReportView({ report, onClose }: { report: BrokerageRepo
         {snapshot.form?.number != null && <p className="text-sm">No. {snapshot.form.number}</p>}
         <p className="mt-3 text-base font-semibold">{snapshot.property}</p>
         <p className="text-sm text-slate-600">{snapshot.address}</p>
-        <dl className="mt-4 grid grid-cols-1 gap-3 text-sm sm:grid-cols-3">
-          <div>
-            <dt className="text-slate-500">集計期間（日本時間）</dt>
-            <dd>
-              {report.period_start} 〜 {report.period_end}
-            </dd>
-          </div>
+        <dl className="mt-4 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
           <div className={report.delivered_on ? undefined : "brokerage-print-hide"}>
             <dt className="text-slate-500">報告実施日</dt>
             <dd>{report.delivered_on ?? "未報告・下書き"}</dd>
@@ -248,6 +240,7 @@ export function BrokerageReportView({ report, onClose }: { report: BrokerageRepo
         </section>
       )}
       <div className="space-y-3">
+        <p className="text-sm font-semibold text-slate-700">集計期間　{report.period_start} ～ {report.period_end}</p>
         {snapshot.series.map((series) => (
           <SeriesCard key={series.medium} series={series} length={length} />
         ))}
