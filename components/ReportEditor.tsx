@@ -40,7 +40,7 @@ export function ReportEditor({
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
-  async function save(pdf: boolean) {
+  async function save(format: "draft" | "pdf" | "xlsx") {
     setBusy(true);
     setError("");
     setMessage("");
@@ -53,15 +53,22 @@ export function ReportEditor({
         form,
         manualCounts: mediaCounts,
         graphs,
-        pdf,
+        pdf: format === "pdf",
       });
       onSaved(result.report);
       set(result.report.snapshot.activity!);
       setForm(result.report.snapshot.form ?? blankReportForm);
       setMediaCounts(manualReportCounts(result.report.snapshot.series));
       setGraphs({});
-      if (pdf) await (await import("@/lib/brokeragePdf")).downloadReport(result.report);
-      setMessage(pdf ? "PDFを作成しました。売主への報告後に報告済みとして記録してください。" : "下書きを保存しました");
+      if (format === "pdf") {
+        await (await import("@/lib/brokeragePdf")).downloadReport(result.report);
+        setMessage("PDFを作成しました。売主への報告後に報告済みとして記録してください。");
+      } else if (format === "xlsx") {
+        await (await import("@/lib/brokerageWorkbook")).downloadReportWorkbook(result.report);
+        setMessage("編集用のスプレッドシートを作成しました");
+      } else {
+        setMessage("下書きを保存しました");
+      }
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -221,10 +228,13 @@ export function ReportEditor({
         </label>
       ))}
       <div className="flex flex-wrap items-center gap-3">
-        <button className="btn-primary" onClick={() => void save(true)}>
+        <button className="btn-primary" onClick={() => void save("pdf")}>
           この内容で作成（PDF）
         </button>
-        <button className="btn-secondary" onClick={() => void save(false)}>
+        <button className="btn-secondary" onClick={() => void save("xlsx")}>
+          この内容で作成（スプレッドシート）
+        </button>
+        <button className="btn-secondary" onClick={() => void save("draft")}>
           下書きを保存
         </button>
         <p className="text-sm" role="status">

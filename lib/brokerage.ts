@@ -229,6 +229,10 @@ export function reportMetricTotal(summary: ReportSeries["summaries"][number], da
   return summary.measured < days ? `${total}（一部取得）` : total;
 }
 
+export function reportMediaSeries(report: BrokerageReport) {
+  return report.snapshot.series.filter((series): series is ReportSeries & { medium: Medium } => series.medium !== "bukkenlink");
+}
+
 export function metricChange(
   latest: ReportSeries["summaries"][number],
   prior: ReportSeries["summaries"][number],

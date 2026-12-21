@@ -1,5 +1,5 @@
 import { PDFDocument } from "pdf-lib";
-import { competitionLines, daysInMetricReport, japanDay, media, metricNames, reportMetricTotal, type BrokerageReport, type ReportSeries } from "./brokerage";
+import { competitionLines, daysInMetricReport, japanDay, media, metricNames, reportMediaSeries, reportMetricTotal, type BrokerageReport } from "./brokerage";
 import { blankReportForm, reportFormActivityFields } from "./brokerageReportForm";
 
 const dateFormatter = new Intl.DateTimeFormat("ja-JP-u-ca-japanese", {
@@ -13,13 +13,13 @@ function japaneseDate(day: string) {
 }
 const number = (value: number | null | undefined) => value?.toLocaleString("ja-JP") ?? "";
 const count = (value: number | null | undefined) => value == null ? "" : number(value) + " 件";
-const mediumName = (row: ReportSeries) => row.medium === "bukkenlink" ? "BukkenLink" : media[row.medium].name;
 const left = 59, right = 783, width = right - left;
 
 // The Japanese font is rendered on the device before the A4 page is embedded in the PDF.
 export async function reportPdf(report: BrokerageReport) {
   await document.fonts.ready;
   const s = report.snapshot;
+  const series = reportMediaSeries(report);
   const form = s.form ?? blankReportForm;
   const activity = s.activity;
   const created = japanDay(new Date(s.pdfAt || s.createdAt));
@@ -146,7 +146,7 @@ export async function reportPdf(report: BrokerageReport) {
   }
 
   const categoryWidth = 82, labelWidth = 162, valueX = left + categoryWidth + labelWidth;
-  const posted = s.series.filter((row) => row.channelStatus === "listed" && row.medium !== "reins").map(mediumName);
+  const posted = series.filter((row) => row.channelStatus === "listed" && row.medium !== "reins").map(({ medium }) => media[medium].name);
   const activities = [
     ["情報誌（紙）等", form.printAdvertisingDates],
     ["PR媒体への掲示", posted.join("　／　")],
@@ -213,8 +213,7 @@ export async function reportPdf(report: BrokerageReport) {
     }
   }
 
-  const graphs = s.series.filter((row) => row.medium !== "bukkenlink" &&
-    (row.screenshot || (row.summaries.some((summary) => !summary.manual) && row.days.length > 1)));
+  const graphs = series.filter((row) => row.screenshot || (row.summaries.some((summary) => !summary.manual) && row.days.length > 1));
   let pendingGraph = false;
   for (const [index, row] of graphs.entries()) {
     const panelWidth = (width - 14) / 2;
@@ -234,7 +233,7 @@ export async function reportPdf(report: BrokerageReport) {
     }
     const automatic = row.summaries.filter((summary) => !summary.manual);
     const metric = automatic.find(({ metric }) => metric === "views")?.metric ?? automatic[0]?.metric;
-    text(mediumName(row) + (chart ? "　反響画面" : metric ? "　" + metricNames[metric] : ""), panelX + 10, y + 16, 14, "left", true);
+    text(media[row.medium].name + (chart ? "　反響画面" : metric ? "　" + metricNames[metric] : ""), panelX + 10, y + 16, 14, "left", true);
     if (chart) {
       const scale = Math.min((panelWidth - 20) / chart.width, 118 / chart.height);
       g.drawImage(chart, panelX + (panelWidth - chart.width * scale) / 2, y + 29, chart.width * scale, chart.height * scale);
@@ -262,8 +261,8 @@ export async function reportPdf(report: BrokerageReport) {
   }
   if (pendingGraph) y += 185;
 
-  const summaries = s.series.flatMap((row) => row.summaries.map((summary) => ({
-    name: mediumName(row), summary,
+  const summaries = series.flatMap((row) => row.summaries.map((summary) => ({
+    name: media[row.medium].name, summary,
   })));
   if (summaries.length) {
     const widths = [177, 187, 210, 150];

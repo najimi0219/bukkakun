@@ -9,9 +9,11 @@ import {
   listingStatuses,
   media,
   metricNames,
+  reportMediaSeries,
   reportMetricTotal,
   type BrokerageReport,
   type Metric,
+  type Medium,
   type ReportSeries,
 } from "@/lib/brokerage";
 
@@ -84,14 +86,12 @@ function MetricGraph({ series }: { series: ReportSeries }) {
   );
 }
 
-function SeriesCard({ series, length }: { series: ReportSeries; length: number }) {
+function SeriesCard({ series, length }: { series: ReportSeries & { medium: Medium }; length: number }) {
   const hasManual = series.summaries.some((row) => row.manual);
   return (
     <section className="brokerage-report-section rounded-xl border border-slate-200 p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="font-bold text-slate-950">
-          {series.medium === "bukkenlink" ? "BukkenLinkで受けた反響" : media[series.medium].name}
-        </h3>
+        <h3 className="font-bold text-slate-950">{media[series.medium].name}</h3>
         {series.channelStatus && (
           <p className="text-xs text-slate-600">
             {listingStatuses[series.channelStatus]} · 確認 {series.checkedOn}
@@ -186,6 +186,13 @@ export function BrokerageReportView({ report, onClose }: { report: BrokerageRepo
             保存内容のPDF
           </button>
         )}
+        {report.id !== "preview" && (
+          <button className="btn-secondary" onClick={() => void import("@/lib/brokerageWorkbook")
+            .then(({ downloadReportWorkbook }) => downloadReportWorkbook(report))
+            .catch(() => alert("スプレッドシートを作成できませんでした"))}>
+            スプレッドシートを保存（Excel）
+          </button>
+        )}
         <button className="btn-secondary" onClick={openPrintPdf}>
           <Printer className="h-4 w-4" />
           印刷・PDF保存
@@ -241,7 +248,7 @@ export function BrokerageReportView({ report, onClose }: { report: BrokerageRepo
       )}
       <div className="space-y-3">
         <p className="text-sm font-semibold text-slate-700">集計期間　{report.period_start} ～ {report.period_end}</p>
-        {snapshot.series.map((series) => (
+        {reportMediaSeries(report).map((series) => (
           <SeriesCard key={series.medium} series={series} length={length} />
         ))}
       </div>
