@@ -5,6 +5,7 @@ import { Building2, Clipboard, Link2, LockKeyhole, Search } from "lucide-react";
 import { currentStage, isFinishedStage, type Company, type ManagementData } from "@/lib/brokerage";
 import { PropertyCard } from "./BrokerageCard";
 import { BrokeragePropertyPanel } from "./BrokeragePropertyPanel";
+import { BrokerageInstall } from "./BrokerageInstall";
 import { BrokerageRequestError, brokerageRequest, setBrokerageLinkToken } from "./brokerageClient";
 
 function leaveEditor() {
@@ -428,6 +429,7 @@ export function BrokerageWorkspace() {
 
   return (
     <Shell title="会社別・媒介管理" subtitle="BukkenLink">
+      <BrokerageInstall />
       <Message error={error} />
       {loading ? (
         <p className="text-sm text-slate-600">読み込み中…</p>
